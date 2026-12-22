@@ -1,6 +1,7 @@
 # Phantasm
 
-A prototype Haskell checker and assembly emitter for little-endian RV64I.
+A prototype Haskell checker and assembly emitter for little-endian RV32I and RV64I.
+[MIT licensed](LICENSE).
 The [original intent](https://github.com/hyperswine/fprisc/blob/80c0797a38277f198588d87455f677ec729b3d59/docs/2026-12-22-PHANTASM-INTENT.md)
 sets the scope. The implementation uses only `base`, `containers` and `parsec`.
 FP-RISC, QOS and a target runtime are all optional.
@@ -20,7 +21,8 @@ riscv64-unknown-elf-as -march=rv64i -mabi=lp64 -mno-relax hello.s -o hello.o
 riscv64-unknown-elf-objdump -dr -M no-aliases hello.o
 ```
 
-The CLI requires an explicit ABI. A successful `emit` writes assembly to
+The CLI requires an explicit ABI. Use `ilp32` for RV32 and `lp64` for RV64.
+The narrower FP-RISC fixture has its own `fpr-raw-321` ABI. A successful `emit` writes assembly to
 stdout. All three commands check the whole file first and fail with a
 nonzero status on invalid input. The example declares an external print
 routine and has no startup code. The execution test below supplies both.
@@ -44,25 +46,28 @@ definition, label or instruction. Use `#` for comments.
 - Arguments are comma-separated, with at most eight inputs in `a0` through
   `a7` and one result in `a0`. Write `none` for no inputs or no result.
   Optional `@register` annotations must agree with the selected ABI.
-- `section rodata` and `section data` accept unsigned `u8`, `u32` and `u64`
+- `section rodata` and `section data` accept unsigned `u8`, `u16`, `u32` and (on RV64) `u64`
   scalars in decimal or hexadecimal, and `array N u8` byte strings. Literals
   use printable ASCII with `\0`, `\n`, `\"` and `\\` escapes. Include a
   terminator explicitly. In `section bss` use `reserve` for zero-filled
   scalar or array storage. Objects are local, naturally aligned and laid
   out in source order within their section. The listing shows the padding.
-- Instructions include `addi`, `add`, `andi`, `slli`, `srli`, `beq`,
-  `jal zero`, `lbu`, `lw`, `lwu`, `ld` and stack `sd`. The only pseudos are
-  `pseudo lla`, `pseudo call` and `pseudo ret`. The assembler and linker must
-  use RV64I with compression and relaxation off. Each real instruction
-  occupies four bytes. Address and call pairs occupy eight, and return
-  occupies four. No prologue, spill or runtime check is inserted.
+- The supported integer subset includes `lui`, `add`, `sub`, `xor`, `or`,
+  `and`, `sll`, `srl`, `sra`, `slt`, `sltu`, their immediate forms where
+  defined, RV64 word operations, all six conditional branches, `jal zero`,
+  signed and unsigned loads, stores and `fence iorw, iorw`. Use `pseudo lla`,
+  `pseudo call` and `pseudo ret` for addresses and procedure transfers.
+  Other extensions, indirect calls and arbitrary CSR writes are unsupported.
+  Use the selected ISA with compression and relaxation off. Each real
+  instruction occupies four bytes. The listing expands every pseudo.
+  No prologue, spill, fence or runtime check is inserted.
 - `pseudo lla s0 <- &mystr` produces a typed address. A memory operand
   such as `0[s0]` uses a signed 12-bit byte displacement. On `*u32`,
   `lw` produces the sign-extended `u32` ABI representation and `lwu`
   produces a zero-extended `u64`. The checker will not substitute one
   for the other. See the [RISC-V psABI](https://riscv-non-isa.github.io/riscv-elf-psabi-doc/).
 - `addi sp <- sp, -16` allocates a frame explicitly. Keep `sp` aligned to
-  16 bytes. Save and restore whole registers using `sd` and `ld`. Slots
+  16 bytes. Save and restore whole registers using `sd` and `ld` on RV64\n  or `sw` and `lw` on RV32. Slots
   are tracked relative to entry SP, so adjusting SP changes the offset
   needed to reach a save. Freeing a slot discards its contents.
 - Calls invalidate `ra`, `a0`–`a7` and `t0`–`t6` before applying result
@@ -71,11 +76,71 @@ definition, label or instruction. Use `#` for comments.
   Paths must have equal stack depth. A register or slot with conflicting
   facts is unavailable until rewritten.
 
-The checker is conservative. It rejects unreachable instructions and
-unsupported operations. It does not prove general memory bounds, alignment
-of arbitrary pointers, aliasing, termination, external implementations or
-the presence of a NUL terminator. Incoming stack arguments, general stores,
-raw MMIO, traps, macros and a native ELF writer remain outside this prototype.
+## Memory and peripheral contracts
+
+```text
+struct Counts = { last: u8, calls: u32, irqs: u16 }
+registers Uart = { data: u8 @0 wo, lsr: u8 @5 ro }
+device con0 : Uart = 0x10000000
+
+section text
+export report : *mut Counts, u8 -> none
+report =
+  sb Counts.last[a0] <- a1
+  pseudo mmio t0 <- &con0
+  .wait:
+    mmio lbu t1 <- Uart.lsr[t0]
+    andi t1 <- t1, 32
+    beq t1, zero, .wait
+  mmio sb Uart.data[t0] <- a1
+  fence iorw, iorw
+  pseudo ret
+```
+
+- The listing gives byte offsets 0, 4 and 8 for `Counts`, with three bytes
+  of internal padding and two trailing bytes. The stride is 12. Fields
+  are unsigned scalars. An optional `@offset` must respect natural
+  alignment and declaration order. Reserve records in `bss`. Member
+  accesses require a matching qualified name, width and encodable offset.
+- `*T` permits reads. `*mut T` also permits writes. A writable pointer can
+  be passed as read-only. `pseudo lla` infers permissions from the section.
+  Numeric displacements and aligned `addi` cursor steps are for scalar
+  pointers only. Stores take the low bits selected by the mnemonic.
+- `registers` fields require `ro`, `wo` or `rw`. `device` declares an
+  aligned physical base. The checker rejects overlapping device ranges
+  in one file. `pseudo mmio` emits LUI and ADDI, including signed-low
+  carry. The prototype accepts bases up to `0x7ffff7ff` and device
+  ranges below 2 GiB. A device pointer requires `mmio` on every access.
+  Device addresses, permissions and ordering requirements must match
+  the board. The programmer supplies any required fences explicitly.
+
+## Interrupts and machine traps
+
+Add `extension zicsr` to opt into the machine-mode instructions and
+assemble with `-march=rv64i_zicsr` or `-march=rv32i_zicsr`.
+[The virt example](examples/virt-trap.ph) has both contracts.
+
+- `pseudo irq_save t2` clears MIE with CSRRCI and masks the saved value
+  down to bit 3 with ANDI. `pseudo irq_restore t2` uses CSRRS to restore
+  that bit. The checker reserves the register until restoration. It
+  rejects copies, overwrites, spills, calls or another save while live.
+  All paths into a join must agree on the outstanding save and each
+  ordinary return must discharge it. This protects only local interrupt
+  state under the assumption that nothing else changes MIE.
+- `trap vector : none -> none` exports a direct machine trap entry.
+  Every `mret` requires the original SP, return address, saved registers,
+  argument registers and temporaries. The handler can read `mcause`,
+  `mepc` and `mtval` and explicitly write `mepc`. Ordinary returns,
+  ordinary calls into the vector, nested masking and calls out are
+  rejected. The interrupted context must provide an aligned usable stack.
+  See the [machine status specification](https://docs.riscv.org/reference/isa/v20240411/_attachments/riscv-privileged.pdf#page=31)
+  and [CSR operations](https://docs.riscv.org/reference/isa/v20260120/unpriv/zicsr.html).
+
+These are static checks on reachable paths. They do not establish memory
+bounds, arbitrary pointer alignment, non-aliasing, correct trap causes or
+resume PCs, termination, inter-hart exclusion or external implementations.
+Incoming stack arguments, nested records and a native ELF writer remain
+outside this prototype.
 
 ## Run the machine tests
 
@@ -95,6 +160,33 @@ count, relocations and final disassembly. At offsets `+0x7ff` and `+0x800`
 from AUIPC, the high/low pairs must be `0, 2047` and `1, -2048`.
 Inspect `build/rv64/hello.lst`, `object.txt` and `plus-*.txt` for the
 pre-link listing, object and linked instructions respectively.
+
+### RV32, trap and optional QOS firmware tests
+
+```sh
+ph="$(cabal list-bin exe:phantasm)"
+python3 test/firmware.py "$ph"
+# Include the QOS driver test with a sibling checkout
+python3 test/firmware.py "$ph" ../qos
+```
+
+The standalone run additionally needs `qemu-system-riscv32`. It checks
+the arithmetic and branch sequences against disassembly on both targets,
+runs [hello32](examples/hello32.ph) under ILP32, then triggers a machine
+ECALL and a hart 0 software interrupt on RV64 virt. The boot stub checks
+the padded counters, saved register values, stack and the prior interrupt
+enable bit in both states.
+
+The QOS run uses `riscv64-unknown-elf-gcc` (tested with 14.2.0) and the
+[QOS virt board and HAL at ab517015af76](https://github.com/hyperswine/qos/tree/ab517015af763788ea11533a744ae7fe01880346).
+It verifies the pinned driver inputs and board address, then builds a
+small freestanding firmware ELF. [Phantasm](examples/qos-virt.ph) calls
+the [console adapter](test/firmware/qos.c). QOS's unmodified `uart16550_ops`
+calls back into the checked `uart_read` and `uart_write` register routines.
+The test expects exactly 16 UART bytes including the newline and a successful
+exit. Inspect `build/qos-virt/checked.lst`, `linked.txt` and `virt.elf`.
+This exercises the native console boundary under QEMU. The full OS, SDK
+and physical boards are outside this test.
 
 ### Optional FP-RISC fixture
 

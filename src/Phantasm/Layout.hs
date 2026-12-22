@@ -1,0 +1,96 @@
+module Phantasm.Layout where
+
+import Control.Monad (foldM, forM_, unless, when)
+import qualified Data.Map.Strict as M
+import Data.Maybe (fromMaybe)
+import Phantasm.Syntax
+
+type Result a = Either String a
+
+bad :: Line -> String -> Result a
+bad l msg = Left (show l ++ ": " ++ msg)
+
+data FieldInfo = Info { position :: Int, fieldWidth :: Width, permission :: Access }
+data Plan = Plan { deviceOnly :: Bool, bytes :: Int, alignment :: Int, fields :: M.Map Name FieldInfo }
+type Plans = M.Map Name Plan
+data Symbol = DataPtr Ty | PeripheralBase Name Integer | Procedure Sig | Handler
+data Env = Env { profile :: ABI, csr :: Bool, plans :: Plans, symbols :: M.Map Name Symbol }
+
+-- One layout for the checker, the listing and the assembler. Explicit
+-- offsets can leave gaps but may never reorder or alias fields.
+plan :: ABI -> Line -> Bool -> [Field] -> Result Plan
+plan abi l io fs = do
+  (size,align,table) <- foldM add (0,1,M.empty) fs
+  pure (Plan io (roundUp size align) align table)
+  where
+    roundUp n a = n + (-n) `mod` a
+    add (end,a,m) (Field n w off perm) = do
+      when (M.member n m) (bad l ("duplicate field " ++ n))
+      checkWidth abi l w
+      let k = width w
+          pos = fromMaybe (roundUp end k) off
+      when (pos < end || pos `mod` k /= 0) (bad l ("overlapping or misaligned field " ++ n))
+      pure (pos+k,max a k,M.insert n (Info pos w perm) m)
+
+dimensions :: Plans -> Shape -> (Int, Int)
+dimensions _ (Cell w) = (width w,width w)
+dimensions ps (Record n) = let t = ps M.! n in (bytes t,alignment t)
+
+checkWidth :: ABI -> Line -> Width -> Result ()
+checkWidth abi l w = when (w > native abi) (bad l "u64 requires RV64")
+
+environment :: ABI -> [Decl] -> Result Env
+environment abi ds = do
+  let extensions = [i | Zicsr i <- ds]
+  case extensions of
+    _:l:_ -> bad l "duplicate extension zicsr"
+    _ -> pure ()
+  ps <- foldM declarePlan M.empty [(l,io,n,fs) | Layout l io n fs <- ds]
+  syms <- foldM (declare ps) M.empty ds
+  pure (Env abi (not (null extensions)) ps syms)
+  where
+    insert l n x m
+      | M.member n m = bad l ("duplicate symbol " ++ n)
+      | otherwise = pure (M.insert n x m)
+    declarePlan m (l,io,n,fs) = do
+      when (n `elem` ["u8","u16","u32","u64","mut","none"]) (bad l "reserved layout name")
+      t <- plan abi l io fs
+      insert l n t m
+    findPlan ps l io n = case M.lookup n ps of
+      Just t | deviceOnly t == io -> pure t
+      _ -> bad l ((if io then "expected registers " else "expected struct ") ++ n)
+    validate _ l (Cell w) = checkWidth abi l w
+    validate ps l (Record n) = findPlan ps l False n >> pure ()
+    signatureOK ps l (Sig args out) = do
+      let types = args ++ maybe [] (:[]) out
+      when (abi == FprRaw321 && any (/= UInt U64) types)
+        (bad l "fpr-raw-321 only supports unboxed 64-bit integer signatures")
+      forM_ types $ \ty -> case ty of
+        UInt w -> checkWidth abi l w
+        Ptr _ t -> validate ps l t
+    declare ps m d = case d of
+      Object l area n count t _ -> do
+        validate ps l t
+        let (size,_) = dimensions ps t
+        when (toInteger count * toInteger size > 2147483647) (bad l "object too large")
+        insert l n (DataPtr (Ptr (if area == RO then ReadOnly else Mutable) t)) m
+      Device l n typ addr -> do
+        t <- findPlan ps l True typ
+        let end = addr + toInteger (bytes t)
+        -- The two-instruction LUI/ADDI expansion must produce a positive
+        -- address even with RV64 sign extension and signed-low carry.
+        when (addr > 0x7ffff7ff || end > 0x80000000 || addr `mod` toInteger (alignment t) /= 0)
+          (bad l "unaligned or unrepresentable device base")
+        forM_ [ (p,b) | PeripheralBase p b <- M.elems m ] $ \(p,b) ->
+          when (addr < b + toInteger (bytes (ps M.! p)) && b < end)
+            (bad l "overlapping device ranges")
+        insert l n (PeripheralBase typ addr) m
+      Routine l Trap n sig _ -> do
+        unless (sig == Sig [] Nothing && abi /= FprRaw321) (bad l "trap needs none -> none and a standard ABI")
+        unless (any isCSR ds) (bad l "trap requires extension zicsr")
+        insert l n Handler m
+      Routine l _ n sig _ -> signatureOK ps l sig >> insert l n (Procedure sig) m
+      Extern l n sig -> signatureOK ps l sig >> insert l n (Procedure sig) m
+      _ -> pure m
+    isCSR (Zicsr _) = True
+    isCSR _ = False

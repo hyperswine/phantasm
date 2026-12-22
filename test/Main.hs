@@ -17,7 +17,10 @@ withCall ops = unlines (["section text", "extern clobber : none -> none",
   ["ld ra <- 8[sp]", "addi sp <- sp, 16", "pseudo ret"])
 
 expect :: Bool -> String -> String -> IO ()
-expect success fragment src = case compile LP64 Listing "test.ph" src of
+expect = expectFor LP64
+
+expectFor :: ABI -> Bool -> String -> String -> IO ()
+expectFor abi success fragment src = case compile abi Listing "test.ph" src of
   Left e | not success && isInfixOf fragment e -> pure ()
          | otherwise -> die (src ++ "\nunexpected error: " ++ e ++ "\nexpected " ++ fragment)
   Right listing | success && isInfixOf fragment listing -> pure ()
@@ -25,6 +28,7 @@ expect success fragment src = case compile LP64 Listing "test.ph" src of
 
 main :: IO ()
 main = do
+  firmwareChecks
   hello <- readFile "examples/hello.ph"
   let ret = "pseudo ret"
       call = "pseudo call clobber"
@@ -95,3 +99,97 @@ main = do
     Left e | isInfixOf "only supports" e -> pure ()
     _ -> die "raw profile accepted a narrow ABI"
   putStrLn (show (length good) ++ " controls and " ++ show (length bad+1) ++ " expected rejections passed")
+
+firmwareChecks :: IO ()
+firmwareChecks = do
+  hello32 <- readFile "examples/hello32.ph"
+  vector <- readFile "examples/virt-trap.ph"
+  qos <- readFile "examples/qos-virt.ph"
+  let ret = "pseudo ret"
+      pair = "struct Pair = { tag:u8, count:u32, size:u16 }\n"
+      dev = "registers Port = { tx:u8 @0 wo, idle:u8 @5 ro, cfg:u16 @6 rw }\ndevice serial : Port = 0x10000800\n"
+      base = "pseudo mmio t0 <- &serial"
+      port ops = dev ++ plain (base:ops ++ [ret])
+      z = "extension zicsr\n"
+      save = "pseudo irq_save t2"
+      restore = "pseudo irq_restore t2"
+      trap ops = z ++ unlines (["section text","trap handler : none -> none","handler ="] ++ ops)
+      mut ops = pair ++ routine "*mut Pair -> none" (ops ++ [ret])
+      good =
+        [ (ILP32,"RV32I",hello32)
+        , (ILP32,"lw ra, 4(sp)",hello32)
+        , (ILP32,"srai a0",routine "u32 -> u32" ["srai a0 <- a0, 31",ret])
+        , (ILP32,"lh a0",routine "*u16 -> u32" ["lh a0 <- 0[a0]",ret])
+        , (LP64,"lhu a0",routine "*u16 -> u16" ["lhu a0 <- 0[a0]",ret])
+        , (LP64,"sraw a0",routine "u64,u64 -> u32" ["sraw a0 <- a0, a1",ret])
+        , (LP64,"size=24 align=4",pair ++ "section bss\npairs : array 2 Pair\npairs = reserve\n")
+        , (LP64,"sw zero, 4(a0)",mut ["sw Pair.count[a0] <- zero"])
+        , (LP64,"Pair.count +4 U32 padding=3",mut [])
+        , (LP64,"lw a0, 4(a0)",pair ++ routine "*Pair -> u32" ["lw a0 <- Pair.count[a0]",ret])
+        , (LP64,"sb zero",routine "*mut u8 -> *u8" ["sb 0[a0] <- zero",ret])
+        , (LP64,"addi t0, t0, -2048",port ["mmio sb Port.tx[t0] <- zero"])
+        , (ILP32,"lui t0, 65537",port ["mmio lbu t1 <- Port.idle[t0]"])
+        , (LP64,"sh a0, 6(t0)",port ["mmio lhu a0 <- Port.cfg[t0]","mmio sh Port.cfg[t0] <- a0"])
+        , (LP64,"mret",vector)
+        , (ILP32,"mret",trap ["addi sp <- sp, -16","sw 0[sp] <- a0","csrr a0 <- mtval",
+                              "lw a0 <- 0[sp]","addi sp <- sp, 16","mret"])
+        , (LP64,"csrrs zero, mstatus, t2",z ++ plain [save,"beq zero, zero, .ok","fence iorw, iorw",".ok:",restore,ret])
+        , (LP64,"lbu a0, 5(t0)",qos) ]
+      bad =
+        [ (ILP32,"RV64",routine "u64 -> none" [ret])
+        , (ILP32,"RV64",plain ["addiw t0 <- zero, 1",ret])
+        , (ILP32,"RV64",plain ["sllw t0 <- zero, zero",ret])
+        , (ILP32,"RV64",routine "*u32 -> u32" ["lwu a0 <- 0[a0]",ret])
+        , (ILP32,"0..31",plain ["slli t0 <- zero, 32",ret])
+        , (ILP32,"full register",plain ["addi sp <- sp, -16","sd 0[sp] <- ra",ret])
+        , (LP64,"full register",plain ["addi sp <- sp, -16","sw 0[sp] <- ra",ret])
+        , (LP64,"0..31",plain ["srliw t0 <- zero, 32",ret])
+        , (LP64,"20-bit",plain ["lui t0 <- 0x100000",ret])
+        , (LP64,"read-only",routine "*u8 -> none" ["sb 0[a0] <- zero",ret])
+        , (LP64,"read-only","section rodata\nx : u8\nx = 7\n" ++ plain ["pseudo lla t0 <- &x","sb 0[t0] <- zero",ret])
+        , (LP64,"Mutable",routine "*u8 -> *mut u8" [ret])
+        , (LP64,"Mutable","section text\nextern change : *mut u8 -> none\n" ++ routine "*u8 -> none" ["pseudo call change",ret])
+        , (LP64,"misaligned",routine "*u16 -> none" ["lh t0 <- 1[a0]",ret])
+        , (LP64,"misaligned","struct S = { tag:u8, i:u32 @1 }\n")
+        , (LP64,"overlapping","struct S = { tag:u32, i:u16 @2 }\n")
+        , (LP64,"duplicate field","struct S = { tag:u32, tag:u16 }\n")
+        , (LP64,"expected struct",routine "*Missing -> none" [ret])
+        , (LP64,"qualified",mut ["lw t1 <- 4[a0]"])
+        , (LP64,"qualified",mut ["lw t1 <- Other.count[a0]"])
+        , (LP64,"unknown field",mut ["lw t1 <- Pair.missing[a0]"])
+        , (LP64,"wrong field",mut ["sb Pair.count[a0] <- zero"])
+        , (LP64,"12-bit","struct Big = { far:u8 @2048 }\n" ++ routine "*Big -> u8" ["lbu a0 <- Big.far[a0]",ret])
+        , (LP64,"named field",mut ["addi a0 <- a0, 4"])
+        , (LP64,"device base","registers D = { x:u32 rw }\ndevice d : D = 1\n")
+        , (LP64,"device base","registers D = { x:u8 rw }\ndevice d : D = 0x7ffff800\n")
+        , (LP64,"overlapping device",dev ++ "device alias : Port = 0x10000800\n")
+        , (LP64,"expected struct",dev ++ routine "*Port -> none" [ret])
+        , (LP64,"expected registers",pair ++ "device d : Pair = 0\n")
+        , (LP64,"explicit mmio",port ["sb Port.tx[t0] <- zero"])
+        , (LP64,"explicit mmio",mut ["mmio lw t1 <- Pair.count[a0]"])
+        , (LP64,"write-only",port ["mmio lbu t1 <- Port.tx[t0]"])
+        , (LP64,"read-only",port ["mmio sb Port.idle[t0] <- zero"])
+        , (LP64,"wrong field",port ["mmio lw t1 <- Port.cfg[t0]"])
+        , (LP64,"qualified",port ["mmio sb 0[t0] <- zero"])
+        , (LP64,"named field",port ["addi t0 <- t0, 1"])
+        , (LP64,"extension zicsr",plain [save,restore,ret])
+        , (LP64,"interrupt state",z ++ plain [save,ret])
+        , (LP64,"interrupt state",z ++ plain [save,save,restore,ret])
+        , (LP64,"live irq_save",z ++ plain [save,"pseudo irq_restore t0",ret])
+        , (LP64,"live irq_save",z ++ plain [save,restore,restore,ret])
+        , (LP64,"overwrite",z ++ plain [save,"addi t2 <- zero, 1",restore,ret])
+        , (LP64,"unavailable",z ++ plain [save,"addi t3 <- t2, 0",restore,ret])
+        , (LP64,"interrupt state",z ++ withCall [save,"pseudo call clobber",restore])
+        , (LP64,"interrupt state",z ++ plain [save,"beq zero, zero, .end",restore,".end:",ret])
+        , (LP64,"interrupt state",z ++ plain [".loop:",save,"bne zero, zero, .loop",restore,ret])
+        , (LP64,"trap handler",plain ["mret"])
+        , (LP64,"trap handler",plain ["csrw mepc <- zero",ret])
+        , (LP64,"use mret",trap [ret])
+        , (LP64,"restore t0",trap ["csrr t0 <- mcause","mret"])
+        , (LP64,"restore a7",trap ["beq zero, zero, .ok","addi a7 <- zero, 1",".ok:","mret"])
+        , (LP64,"leaf",trap ["pseudo call x","mret"])
+        , (LP64,"forbidden",trap [save,restore,"mret"])
+        , (LP64,"unknown routine",trap ["mret"] ++ plain ["pseudo call handler",ret]) ]
+  forM_ good $ \(abi,fragment,src) -> expectFor abi True fragment src
+  forM_ bad $ \(abi,fragment,src) -> expectFor abi False fragment src
+  putStrLn (show (length good) ++ " firmware controls and " ++ show (length bad) ++ " expected rejections passed")

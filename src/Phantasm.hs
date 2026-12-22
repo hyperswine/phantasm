@@ -7,5 +7,5 @@ import Phantasm.Syntax (ABI(..), parseSource)
 compile :: ABI -> View -> FilePath -> String -> Either String String
 compile abi view path source = do
   decls <- parseSource path source
-  check abi decls
-  pure (render view abi decls)
+  env <- check abi decls
+  pure (render view env decls)
