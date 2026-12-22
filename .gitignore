@@ -4,3 +4,5 @@
 *.o
 __pycache__/
 .DS_Store
+
+/editors/vscode/node_modules/

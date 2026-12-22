@@ -2,8 +2,11 @@
 
 A prototype Haskell checker and assembly emitter for little-endian RV32I and RV64I.
 [MIT licensed](LICENSE).
-The [original intent](https://github.com/hyperswine/fprisc/blob/80c0797a38277f198588d87455f677ec729b3d59/docs/2026-12-22-PHANTASM-INTENT.md)
-sets the scope. The implementation uses only `base`, `containers` and `parsec`.
+The [original intent](docs/2026-12-22-PHANTASM-INTENT.md)
+sets the scope. The checker and CLI use only `base`, `containers` and `parsec`.
+The optional [JavaScript language server and VS Code client](docs/2026-12-22-LANGUAGE-SERVER.md)
+provide syntax and semantic highlighting, navigation, hover and completion.
+The editor sends unsaved buffers to `phantasm check` for deeper diagnostics.
 FP-RISC, QOS and a target runtime are all optional.
 
 ## Try it
@@ -23,7 +26,7 @@ riscv64-unknown-elf-objdump -dr -M no-aliases hello.o
 
 The CLI requires an explicit ABI. Use `ilp32` for RV32 and `lp64` for RV64.
 The narrower FP-RISC fixture has its own `fpr-raw-321` ABI. A successful `emit` writes assembly to
-stdout. All three commands check the whole file first and fail with a
+stdout. Pass `-` as the filename to read standard input. All three commands check the whole file first and fail with a
 nonzero status on invalid input. The example declares an external print
 routine and has no startup code. The execution test below supplies both.
 

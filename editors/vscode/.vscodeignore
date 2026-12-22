@@ -1,0 +1,10 @@
+.gitignore
+analysis.test.js
+test.js
+*.vsix
+**/*.d.ts
+**/*.map
+**/node_modules/**/test/**
+**/node_modules/**/.github/**
+**/node_modules/**/*.md
+!**/node_modules/**/LICENSE.md

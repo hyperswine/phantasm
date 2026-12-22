@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="Rough sketch of a drifting phantom">
+  <title>Phantom study</title>
+  <rect width="240" height="240" fill="#FAFAF8"/>
+  <g fill="none" stroke="#171A28" stroke-linecap="round" stroke-linejoin="round">
+    <path opacity=".23" stroke-width="1.4" d="M34 170Q71 145 77 93T120 37Q158 15 190 59M23 198Q82 223 127 179M140 163Q150 192 177 194M194 138Q181 114 189 90M116 30L99 42"/>
+    <path stroke-width="4.6" d="M28 188C74 164 72 118 83 78Q98 28 145 34C181 38 193 63 187 98Q181 139 211 155Q176 160 163 137Q151 164 175 190Q145 189 134 161C112 204 66 206 28 188Z"/>
+    <path stroke-width="2.3" d="M169 51Q145 34 120 49M50 158Q69 140 70 115M60 182Q91 171 99 144M102 184L114 174M174 114L175 94M193 135L201 144"/>
+    <path fill="#171A28" stroke-width="2" d="M114 85Q120 74 128 77C135 80 129 105 120 108Q109 109 114 85ZM153 83Q160 73 164 82C168 91 157 108 152 105Q146 102 153 83Z"/>
+  </g>
+</svg>

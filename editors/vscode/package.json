@@ -1,0 +1,75 @@
+{
+  "name": "phantasm-language",
+  "private": true,
+  "displayName": "Phantasm",
+  "description": "Typed RISC-V assembly with the Phantasm language server",
+  "version": "0.2.0",
+  "publisher": "hyperswine",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "activationEvents": [
+    "onLanguage:phantasm"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "phantasm",
+        "aliases": [
+          "Phantasm"
+        ],
+        "extensions": [
+          ".ph"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "configuration": {
+      "title": "Phantasm",
+      "properties": {
+        "phantasm.abi": {
+          "type": "string",
+          "scope": "window",
+          "enum": [
+            "lp64",
+            "ilp32",
+            "fpr-raw-321"
+          ],
+          "default": "lp64",
+          "description": "ABI for all open Phantasm files. Reload after changing."
+        },
+        "phantasm.compilerPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "phantasm",
+          "description": "Phantasm CLI executable on PATH or an absolute path. Reload after changing."
+        }
+      }
+    },
+    "grammars": [
+      {
+        "language": "phantasm",
+        "scopeName": "source.phantasm",
+        "path": "./phantasm.tmLanguage.json"
+      }
+    ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1",
+    "vscode-languageserver": "9.0.1"
+  },
+  "devDependencies": {
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.2.0"
+  },
+  "scripts": {
+    "test": "node --test analysis.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hyperswine/phantasm.git",
+    "directory": "editors/vscode"
+  }
+}

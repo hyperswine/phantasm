@@ -1,0 +1,24 @@
+{
+  "name": "Phantasm",
+  "scopeName": "source.phantasm",
+  "patterns": [
+    { "name": "comment.line.number-sign.phantasm", "match": "#.*$" },
+    {
+      "name": "string.quoted.double.phantasm",
+      "begin": "b\"",
+      "end": "\"|$",
+      "patterns": [{ "name": "constant.character.escape.phantasm", "match": "\\\\[0n\"\\\\]" }]
+    },
+    { "name": "entity.name.function.phantasm", "match": "^\\s*(?:(?:extern|export|trap)\\s+)?\\K[A-Za-z_]\\w*(?=\\s*:[^#]*->)" },
+    { "name": "entity.name.label.phantasm", "match": "(?<!\\w)\\.[A-Za-z_]\\w*" },
+    { "name": "variable.other.property.phantasm", "match": "(?<=\\.)[A-Za-z_]\\w*" },
+    { "name": "storage.type.phantasm", "match": "\\b(?:u8|u16|u32|u64|none|array)\\b" },
+    { "name": "storage.modifier.phantasm", "match": "\\b(?:mut|ro|wo|rw)\\b" },
+    { "name": "keyword.other.directive.phantasm", "match": "\\b(?:section|extension|struct|registers|device|export|extern|trap|reserve|pseudo|mmio)\\b" },
+    { "name": "keyword.control.phantasm", "match": "\\b(?:beq|bne|blt|bge|bltu|bgeu|jal|call|ret|mret)\\b" },
+    { "name": "support.function.instruction.phantasm", "match": "\\b(?:addi?w?|subw?|andi?|ori?|xori?|slti?u?|s(?:ll|rl|ra)i?w?|lui|lbu?|lhu?|lwu?|ld|s[bhdw]|lla|fence|csrr|csrw|irq_save|irq_restore)\\b" },
+    { "name": "variable.language.register.phantasm", "match": "\\b(?:zero|ra|sp|a[0-7]|t[0-6]|s(?:[0-9]|1[01])|mepc|mcause|mtval)\\b" },
+    { "name": "constant.numeric.phantasm", "match": "(?<!\\w)-?(?:0x[0-9a-fA-F]+|[0-9]+)\\b" },
+    { "name": "keyword.operator.phantasm", "match": "<-|->|[&*@=]" }
+  ]
+}

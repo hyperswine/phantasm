@@ -1,4 +1,4 @@
-module Phantasm (ABI(..), View(..), compile) where
+module Phantasm (ABI(..), parseABI, View(..), compile) where
 
 import Phantasm.Check (check)
 import Phantasm.Emit (render, View(..))
@@ -9,3 +9,9 @@ compile abi view path source = do
   decls <- parseSource path source
   env <- check abi decls
   pure (render view env decls)
+
+parseABI :: String -> Maybe ABI
+parseABI "lp64" = Just LP64
+parseABI "ilp32" = Just ILP32
+parseABI "fpr-raw-321" = Just FprRaw321
+parseABI _ = Nothing

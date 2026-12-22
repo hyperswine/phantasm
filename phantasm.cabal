@@ -10,8 +10,10 @@ maintainer: https://github.com/hyperswine/phantasm/issues
 homepage: https://github.com/hyperswine/phantasm
 description: Standalone Haskell verifier and GNU assembly emitter for typed RISC-V firmware.
 build-type: Simple
-extra-source-files: README.md, examples/*.ph, test/rv64/*.s, test/*.py, test/interop/*.fpr, test/interop/*.ph,
-                    test/firmware/*.s, test/firmware/*.ld, test/firmware/*.c
+extra-source-files: README.md, docs/*.md, examples/*.ph, test/rv64/*.s, test/*.py, test/interop/*.fpr, test/interop/*.ph,
+                    test/firmware/*.s, test/firmware/*.ld, test/firmware/*.c,
+                    editors/vscode/*.js, editors/vscode/*.json,
+                    editors/vscode/LICENSE, editors/vscode/.vscodeignore
 
 common settings
   default-language: Haskell2010
