@@ -1,7 +1,14 @@
 cabal-version: 3.0
 name: phantasm
 version: 0.1.0.0
-synopsis: Checked RV64I assembly with explicit calls and memory accesses
+synopsis: Checked RISC-V assembly with explicit calls and memory accesses
+license: MIT
+license-file: LICENSE
+category: Development
+author: Jasen Qin
+maintainer: https://github.com/hyperswine/phantasm/issues
+homepage: https://github.com/hyperswine/phantasm
+description: Standalone Haskell verifier and GNU assembly emitter for typed RISC-V firmware.
 build-type: Simple
 extra-source-files: README.md, examples/*.ph, test/rv64/*.s, test/*.py, test/interop/*.fpr, test/interop/*.ph
 
@@ -28,3 +35,7 @@ test-suite checks
   hs-source-dirs: test
   main-is: Main.hs
   build-depends: phantasm
+
+source-repository head
+  type: git
+  location: https://github.com/hyperswine/phantasm.git
