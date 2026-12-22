@@ -1,0 +1,6 @@
+/dist-newstyle/
+/build/
+*.hi
+*.o
+__pycache__/
+.DS_Store

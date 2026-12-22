@@ -1,0 +1,5 @@
+profile builtin.
+triple : I64 -> I64 .
+triple x = x + x + x.
+productPlus : I64 -> I64 -> I64 .
+productPlus x y = x * y + x.

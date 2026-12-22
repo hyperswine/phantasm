@@ -1,0 +1,30 @@
+cabal-version: 3.0
+name: phantasm
+version: 0.1.0.0
+synopsis: Checked RV64I assembly with explicit calls and memory accesses
+build-type: Simple
+extra-source-files: README.md, examples/*.ph, test/rv64/*.s, test/*.py, test/interop/*.fpr, test/interop/*.ph
+
+common settings
+  default-language: Haskell2010
+  ghc-options: -Wall -Wcompat
+  build-depends: base >= 4.16 && < 5, containers >= 0.6 && < 0.9, parsec >= 3.1 && < 3.2
+
+library
+  import: settings
+  hs-source-dirs: src
+  exposed-modules: Phantasm
+  other-modules: Phantasm.Syntax, Phantasm.Check, Phantasm.Emit
+
+executable phantasm
+  import: settings
+  hs-source-dirs: app
+  main-is: Main.hs
+  build-depends: phantasm
+
+test-suite checks
+  import: settings
+  type: exitcode-stdio-1.0
+  hs-source-dirs: test
+  main-is: Main.hs
+  build-depends: phantasm
