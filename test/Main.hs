@@ -333,6 +333,26 @@ entryChecks = do
     case (compile abi Assembly "-" old,compile abi Assembly "-" new) of
       (Right a,Right b) | a == b -> pure ()
       _ -> die "entry lowering changed assembly"
+  -- Each generated entry has its own labels, named or numeric, like a routine.
+  let two f g = unlines (["pair : macro Ident Ident","pair 'f 'g ="]
+        ++ ["  export 'f : entry (a0 : u64) -> (a0 : u64)","  'f:"] ++ f
+        ++ ["  'g : entry (a0 : u64) -> (a0 : u64)","  'g:"] ++ g ++ ["section text","pair a b"])
+      skip l d = ["  beq a0, zero, " ++ l,"  addi a0 <- a0, 1","  " ++ d,"  " ++ ret]
+      out = skip ".out" ".out:"
+      -- Only expansion shows that make starts a new entry between label and jump.
+      caught = "wrap : macro Ident\nwrap 'f =\n  .out:\n  jal zero, .out\n  make 'f\n  jal zero, .out\n"
+  expect True ".Lph_9_1_m$1_local_out" (two out out)
+  expect True "m$1_num_1" (two (skip "1f" "1:") (skip "1f" "1:"))
+  expect True "m$1_num_1" (two (skip "1f" "01:") (skip "01f" "1:"))
+  expect False "label .out belongs to another entry of this macro" (two out ["  jal zero, .out"])
+  expect False "unresolved numeric label 1b" (two (skip "1f" "1:") ["  jal zero, 1b"])
+  expect False "duplicate macro label .out" (two out (out ++ ["  .out:"]))
+  expect False "unknown local label .out" (unlines ["make : macro Ident","make 'f =",
+    "  'f : entry () -> ()","  'f:","  beq zero, zero, .on","  .on:"] ++ caught ++ unit ["wrap g"])
+  -- A branch label that lost its dot is reported where it stands.
+  expect False "4: missing entry contract for loop (a branch label is written .loop:)" (unit ["loop:",ret])
+  expect False "5: missing entry contract for loop" (unit ["addi t0 <- zero, 1","loop:",ret])
+  expect False "empty routine f" (unit [])
   expect True "mret" (unlines ["extension zicsr","section text","trap irq : entry () -> ()","irq:","mret"])
   expect True "R_RISCV_CALL_PLT g" (unlines ["section text","extern g : entry () -> ()"] ++ unit
     ["addi sp <- sp, -16","sd 8[sp] <- ra","pseudo call g","ld ra <- 8[sp]","addi sp <- sp, 16",ret])

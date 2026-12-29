@@ -1,6 +1,8 @@
 module Phantasm.Check (check, loadWidths, storeWidth) where
 
 import Control.Monad (foldM, forM_, unless, when)
+import Data.Char (isDigit)
+import Data.List (stripPrefix)
 import qualified Data.Map.Strict as M
 import qualified Data.IntMap.Strict as I
 import Phantasm.Syntax
@@ -42,6 +44,13 @@ joinState l a b
     same _ x y | x == y = Just x
                | otherwise = Nothing
 
+-- A label as the source spells it, without the prefix of its macro expansion.
+written :: Name -> String
+written n = case span isDigit <$> stripPrefix "m$" n of
+  Just (_,rest) | Just s <- stripPrefix "_local_" rest -> '.':s
+                | Just s <- stripPrefix "_num_" rest -> s
+  _ -> '.':n
+
 checkBody :: Env -> Kind -> Sig -> [(Line,Op)] -> Result ()
 checkBody env kind sig body = do
   labels <- foldM addLabel M.empty (I.toList code)
@@ -51,7 +60,7 @@ checkBody env kind sig body = do
     code = I.fromDistinctAscList (zip [0..] body)
     pcs = I.fromDistinctAscList (zip [0..] (scanl (+) 0 (map (opSize . snd) body)))
     addLabel m (i,(l,Label n))
-      | M.member n m = bad l ("duplicate label ." ++ n)
+      | M.member n m = bad l ("duplicate label " ++ written n)
       | otherwise = Right (M.insert n i m)
     addLabel m _ = Right m
     successors labels i (l,op) = case op of
@@ -64,10 +73,10 @@ checkBody env kind sig body = do
         next | I.member (i+1) code = pure [i+1]
              | otherwise = bad l "routine falls through its end"
         target n limit = case M.lookup n labels of
-          Nothing -> bad l ("unknown local label ." ++ n)
+          Nothing -> bad l ("unknown local label " ++ written n)
           Just j -> do
             let delta = (pcs I.! j) - (pcs I.! i)
-            when (delta < -limit || delta >= limit) (bad l ("branch to ." ++ n ++ " is out of range"))
+            when (delta < -limit || delta >= limit) (bad l ("branch to " ++ written n ++ " is out of range"))
             pure j
     visit _ states [] = case I.lookupMin (I.difference code states) of
       Just (_,(l,_)) -> bad l "unreachable instruction or label"

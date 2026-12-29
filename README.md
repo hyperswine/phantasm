@@ -82,6 +82,7 @@ Omit `export` for a local entry. Put the matching label immediately after
 its contract in the same expansion. An `extern` has only a contract.
 A `trap` requires `entry () -> ()`, the Zicsr extension and a trap return.
 The checker applies the same rules to entries and ordinary routines.
+Branch labels are local to each entry, including when one macro emits several.
 
 ## Reading a routine
 

@@ -58,7 +58,7 @@ This example illustrates expansion, not termination. A step that skips the limit
 
 The earlier sketch mixed operand orders. Use Phantasm's `<-` and commas throughout. A branch compares two registers. Load a constant into a register explicitly if needed. Use an accepted register such as `t3` instead of `r3`. Spell increment as `addi t0 <- t0, 1`, jump as `jal zero, .target` and return as `pseudo ret`. The verifier rejects `zero` as an arithmetic destination. The prototype does not provide `inc`, `j` or `nop` aliases.
 
-Numeric labels are private. Define each number at most once per macro. Unquoted `2f` must point ahead and `1b` must point back. Ordinary dotted labels in a macro are private too. A deterministic expansion number gives each invocation its own namespace, including repeated nested invocations. The compiler also gives every expanded PC-relative address pair its own relocation anchor.
+Numeric labels are private. Define each label at most once per macro, or once per entry when a macro emits [entries](#m4-entry-contracts). Unquoted `2f` must point ahead and `1b` must point back. Ordinary dotted labels in a macro are private too. A deterministic expansion number gives each invocation its own namespace, including repeated nested invocations. The compiler also gives every expanded PC-relative address pair its own relocation anchor.
 
 Pass an `Ident` explicitly to address a caller's local label. The dot is part of the label syntax, not the argument. Identifier composition inserts a literal underscore.
 
@@ -163,7 +163,7 @@ uart_read:
   pseudo ret
 ```
 
-Use a bare name for a local entry or prefix it with export, extern or trap. Require a matching label for every definition. Support generating the contract, label and body together in a macro with an explicit Ident argument. Keep ordinary routines and structs. Lower entries to the existing routine representation first. Preserve checks for saved registers, stack restoration, control-flow boundaries, calls, trap entry and return. The contract and label must originate in the same expansion. See the [reader example](../README.md#entry-contracts) and the [UART callbacks](../examples/qos-virt.ph).
+Use a bare name for a local entry or prefix it with export, extern or trap. Require a matching label for every definition. Support generating the contract, label and body together in a macro with an explicit Ident argument. Keep ordinary routines and structs. Lower entries to the existing routine representation first. Preserve checks for saved registers, stack restoration, control-flow boundaries, calls, trap entry and return. The contract and label must originate in the same expansion. Each entry in a macro has its own labels, so two entries may both define `.out`. A branch cannot reach a label of another entry. See the [reader example](../README.md#entry-contracts) and the [UART callbacks](../examples/qos-virt.ph).
 
 ## M5. Editor and reporting
 
@@ -218,7 +218,7 @@ checks to the original 126 cases.
 
 ### M4 and M5 verification
 
-Both ABI matrices assemble and link macro-generated entry labels with nested branches and paired relocations. The entry-based UART example matches the handwritten reference at the object and linked stages, including the QOS serial output above. The entry checks include assembly equality with ordinary routines, rejection of nonstandard register assignments and restoration failures.
+Both ABI matrices assemble and link macro-generated entry labels with nested branches and paired relocations. The entry-based UART example matches the handwritten reference at the object and linked stages, including the QOS serial output above. The entry checks include assembly equality with ordinary routines, rejection of nonstandard register assignments and restoration failures. They also cover repeated labels in separate entries and branches that cross entries.
 
 Both Sol engines verify the original 11 properties and the two [entry properties](../models/entries.srs). The CLI suite exercises all 32 return plans in addition to the memory and join cases. Editor tests cover scoped parameters, completion, invocation-specific previews, nested diagnostics and recovery after editing.
 

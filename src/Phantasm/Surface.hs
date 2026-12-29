@@ -6,6 +6,7 @@ import Control.Monad (foldM, unless, when)
 import Control.Applicative ((<|>))
 import Data.Char (isSpace)
 import Data.Functor (($>))
+import Data.Either (isRight, rights)
 import Data.Functor.Compose
 import qualified Data.Set as S
 import qualified Data.Map.Strict as M
@@ -147,14 +148,19 @@ argument ps locals k = case k of
     -- `char '.'` keeps `.done` strict. `symbol "."` would accept `. done`.
     ownLabel = Compose (char '.' *> maybe (fail "pass a routine's label without the dot")
                                           (getCompose . privateLabel) locals)
-    classify n | maybe False (M.member ('.':n)) locals = Shadowed n
+    classify n | maybe False (M.member ('.':n) . ownLabels) locals = Shadowed n
                | otherwise = WordArg n
 
 -- Numeric labels are private to this expansion. The spelling is an integer,
 -- as in GNU assembler, so `01` and `1` name the same label. Comparing the
 -- raw digit strings would reject `1b` after `01:`. A number has one
 -- definition, so direction errors stay unambiguous even in unused macros.
-type Labels = M.Map String Int
+-- A macro that emits several entries has one table for each, as a routine does.
+data Labels = Labels { ownLabels :: M.Map String Int, elsewhere :: S.Set String } deriving Eq
+
+-- The key of a label definition: a number, or a name with its dot.
+labelKey :: Parser String
+labelKey = (numericLabel <|> ((:) <$> char '.' <*> name)) <* horizontal <* symbol ":"
 
 numericLabel :: Parser String
 numericLabel = show <$> (read <$> many1 digit :: Parser Integer)
@@ -163,7 +169,8 @@ numericLabel = show <$> (read <$> many1 digit :: Parser Integer)
 privateLabel :: Labels -> Form Name
 privateLabel table = Compose $ do
   n <- name
-  unless (M.member ('.':n) table) (fail ("unknown macro label ." ++ n))
+  when (S.member ('.':n) (elsewhere table)) (fail ("label ." ++ n ++ " belongs to another entry of this macro"))
+  unless (M.member ('.':n) (ownLabels table)) (fail ("unknown macro label ." ++ n))
   pure (resolve (\env -> Right (prefix env ++ "local_" ++ n)))
 
 instruction :: Params -> Maybe Labels -> Int -> Form Op
@@ -218,7 +225,7 @@ instruction ps locals line = choiceF
     target = dotted <|> Compose (do
       n <- numericLabel
       dir <- lexeme (oneOf "fb")
-      case locals >>= M.lookup n of
+      case locals >>= M.lookup n . ownLabels of
         Just i | (if dir == 'f' then i > line else i < line) -> getCompose (private ("num_" ++ n))
         _ -> fail ("unresolved numeric label " ++ n ++ [dir]))
 
@@ -240,16 +247,21 @@ boundary ps = Boundary <$> (header <|> labelDef)
   where
     ident = getCompose (identifier ps)
     header = do
-      (ctor,n) <- try $ do
-        ctor <- choice [keyword "extern" $> External, keyword "export" $> Contract Export,
-                        keyword "trap" $> Contract Trap, pure (Contract Local)]
-        n <- ident <* symbol ":" <* keyword "entry" <* lookAhead (char '(')
-        pure (ctor,n)
+      (ctor,n) <- entryHead ps ((keyword "extern" $> External) <|> (Contract <$> definedKind))
       sig <- entrySignature
       pure (ctor <$> n <*> pure sig)
     labelDef = try $ do
       n <- ident <* symbol ":" <* lookAhead (eof <|> (() <$ oneOf "#\r"))
       pure (EntryLabel <$> n)
+
+-- The start of an entry contract, up to its register bindings.
+entryHead :: Params -> Parser a -> Parser (a,Expr Name)
+entryHead ps kind = try $ (,) <$> kind
+  <*> (getCompose (identifier ps) <* symbol ":" <* keyword "entry" <* lookAhead (char '('))
+
+-- Contracts that start a body here, unlike extern.
+definedKind :: Parser Kind
+definedKind = choice [keyword "export" $> Export, keyword "trap" $> Trap, pure Local]
 
 type Row = (Int,String)
 data Group = Definition Int Name [Sort] [Name] [Row] | RecordBody Int Name [Row] | Single Row
@@ -303,13 +315,21 @@ parseSource file input = do
         (at i ("reserved macro name " ++ n))
       pure (M.insert n ks m)
     add m _ = Right m
-    labels m row@(i,_) = case parseRow row ((numericLabel <|> ((:) <$> char '.' <*> name)) <* horizontal <* symbol ":") of
+    labels m row@(i,_) = case parseRow row labelKey of
       Right n | M.member n m -> at i ("duplicate macro label " ++ n)
               | otherwise -> Right (M.insert n i m)
       Left _ -> Right m
     definition sigs (Definition i n ks ns rows) = do
-      ls <- foldM labels M.empty rows
-      nodes <- mapM (node sigs (M.fromList (zip ns ks)) (Just ls)) rows
+      let ps = M.fromList (zip ns ks)
+          starts row = isRight (parseRow row (entryHead ps definedKind *> many anyChar))
+          -- Rows before the first contract continue the caller's routine.
+          bodies [] = []
+          bodies (r:rs) = let (own,others) = break starts rs in (r:own) : bodies others
+          every = S.fromList (rights [parseRow row labelKey | row <- rows])
+          body rs = do
+            ls <- foldM labels M.empty rs
+            mapM (node sigs ps (Just (Labels ls (S.difference every (M.keysSet ls))))) rs
+      nodes <- concat <$> mapM body (bodies rows)
       pure (n,Macro i ns nodes)
     definition _ _ = Left "expected macro"
     item sigs (Single row@(i,_)) = (,) i <$> parseRow row

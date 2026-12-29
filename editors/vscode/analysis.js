@@ -118,6 +118,8 @@ function analyze(text, abi) {
       template = define(macros, tokens[0], 'macro', detail,
         { sorts: names.slice(3), params: new Map(), labels: new Map() });
     } else if (template) {
+      // Each entry a macro emits has its own labels. An extern has no body.
+      if (first !== 'extern' && /:\s*entry\s*\(/.test(detail)) template.labels = new Map();
       if (first === '.' && names[2] === ':')
         define(template.labels, tokens[1], 'enumMember', 'Private macro label', { full: '.' + second });
     } else if (first === 'layout') {

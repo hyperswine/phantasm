@@ -116,6 +116,17 @@ test('macro names, private labels, parameters and register-first entries have se
   assert(tokens(doc).some(([i, n, kind, flags]) => i === 1 && n === 'x' && kind === 'parameter' && flags === 1));
 });
 
+test('each entry of a macro has its own private labels', () => {
+  const src = ['pair : macro Ident Ident', "pair 'f 'g =", "  export 'f : entry () -> ()", "  'f:",
+    '  jal zero, .out', '  .out:', '  pseudo ret', "  'g : entry () -> ()", "  'g:",
+    '  jal zero, .out', '  .out:', '  pseudo ret', 'section text', 'pair a b'];
+  const doc = analyze(src.join('\n'), 'lp64');
+  assert.equal(doc.error, undefined);
+  for (const line of [4, 9]) assert.equal(doc.at({line, character: 13}).entry.range.start.line, line + 1);
+  src[8] = '  .out:';
+  assert.match(analyze(src.join('\n'), 'lp64').error.message, /Duplicate/);
+});
+
 test('layout members and incomplete macro signatures remain editable', () => {
   const src = ['layout Pair =', '  field first : u32 @0', '  field second : u32 @4',
     'section text', '  lw a0 <- Pair.', 'broken : macro constructor', 'broken '].join('\n');

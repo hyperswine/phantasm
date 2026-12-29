@@ -215,7 +215,7 @@ collectSource = collect Nothing
     collect sec ((i@(Source _ fs),Contract kind n sig):(j@(Source _ gs),EntryLabel d):xs)
       | n == d && fs == gs = collect sec ((i,Function kind n sig):(j,Define d):xs)
     collect _ ((i,Contract _ n _):_) = bad i ("expected matching entry label " ++ n ++ ": in the same expansion")
-    collect _ ((i,EntryLabel n):_) = bad i ("missing entry contract for " ++ n)
+    collect _ ((i,EntryLabel n):_) = stray i n
     collect sec ((i,x):xs) = case (sec,x,xs) of
       (_,Registers io n fs,_) -> (Layout i io n fs :) <$> collect sec xs
       (_,Peripheral n rec addr,_) -> (Device i n rec addr :) <$> collect sec xs
@@ -223,7 +223,9 @@ collectSource = collect Nothing
       (Just Nothing,External n sig,_) -> (Extern i n sig :) <$> collect sec xs
       (Just Nothing,Function pub n sig,(_,Define d):ys) | d == n -> do
         let (body,zs) = span isOp ys
-        when (null body) (bad i ("empty routine " ++ n))
+        when (null body) $ case zs of
+          (j,EntryLabel e):_ -> stray j e
+          _ -> bad i ("empty routine " ++ n)
         (Routine i pub n sig [(l,o) | (l,Instruction o) <- body] :) <$> collect sec zs
       (Just (Just area),Storage n size w,(_,Initialize d val):ys) | n == d -> do
         case (area,val) of
@@ -236,5 +238,7 @@ collectSource = collect Nothing
           _ -> bad i "initializer does not fit the declared storage"
         (Object i area n size w val :) <$> collect sec ys
       _ -> bad i "expected a declaration and matching definition in the correct section"
+    -- Usually a branch label that lost its dot.
+    stray i n = bad i ("missing entry contract for " ++ n ++ " (a branch label is written ." ++ n ++ ":)")
     isOp (_,Instruction _) = True
     isOp _ = False
