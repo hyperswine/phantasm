@@ -7,6 +7,9 @@ sets the scope. The checker and CLI use only `base`, `containers` and `parsec`.
 The optional [JavaScript language server and VS Code client](docs/2026-12-22-LANGUAGE-SERVER.md)
 provide syntax and semantic highlighting, navigation, hover and completion.
 The editor sends unsaved buffers to `phantasm check` for deeper diagnostics.
+Their tests are Sol scripts now, run after `npm ci` in `editors/vscode`:
+`sol test/lsp.sol "$(cabal list-bin exe:phantasm)"` talks to the server over pipes, and
+`sol test/vscode.sol "$(cabal list-bin exe:phantasm)" [VSIX]` opens a temporary VS Code window.
 FP-RISC, QOS and a target runtime are all optional.
 
 ## Try it
