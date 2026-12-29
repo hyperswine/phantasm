@@ -1,0 +1,49 @@
+# Intent: model one register or stack slot at a control-flow join.
+# Check.joinState first requires equal depth and interrupt state. Under
+# that premise it merges every slot independently. lost means no fact.
+import "facts.srs".
+
+# Keep equal facts. Only Zero can also join a different integer fact.
+A B join = (A B same) A (((A zero same) (B integer) both) B (((B zero same) (A integer) both) A lost select) select) select.
+
+# Independent order: losing information is allowed. Zero may weaken to
+# any integer, but cannot stand for an address or an original register.
+A B supports = (B lost same) ((A B same) ((A zero same) (B integer) both) either) either.
+A B safeJoin = (A (A B join) supports) (B (A B join) supports) both.
+
+# Choose each of three predecessor facts independently, including repeats.
+init = 3 [] pick.
+s(N) L pick --> N (lost::L) pick.              [missing]
+s(N) L pick --> N (zero::L) pick.              [constantZero]
+s(N) L pick --> N (u8::L) pick.                [byte]
+s(N) L pick --> N (u16::L) pick.               [half]
+s(N) L pick --> N (u32::L) pick.               [word]
+s(N) L pick --> N (u64::L) pick.               [double]
+s(N) L pick --> N ((ro u8 ptr)::L) pick.      [bytes]
+s(N) L pick --> N ((mut u8 ptr)::L) pick.     [mutableBytes]
+s(N) L pick --> N ((ro u32 ptr)::L) pick.     [wordsPtr]
+s(N) L pick --> N ((mut u32 ptr)::L) pick.    [mutableWords]
+s(N) L pick --> N ((io uart ptr)::L) pick.    [device]
+s(N) L pick --> N ((original s0)::L) pick.     [preserved]
+s(N) L pick --> N ((clobbered callee)::L) pick. [afterCall]
+
+# Check only complete triples. The progress property prevents a vacuous pass.
+s(N) L pick done = false.
+0 [A B C] pick done = true.
+s(N) L pick sound = true.
+0 [A B C] pick sound = A B safeJoin.
+s(N) L pick symmetric = true.
+0 [A B C] pick symmetric = (A B join) (B A join) same.
+s(N) L pick associative = true.
+0 [A B C] pick associative = ((A B join) C join) (A (B C join) join) same.
+s(N) L pick stable = true.
+0 [A B C] pick stable = (A A join) A same.
+s(N) L pick precise = true.
+0 [A B C] pick precise = ((A C supports) (B C supports) both) ((A B join) C supports) true select.
+
+check eventually done. [completeTriple]
+check always sound. [noInventedFact]
+check always symmetric. [predecessorOrder]
+check always associative. [grouping]
+check always stable. [idempotent]
+check always precise. [greatestCommonFact]

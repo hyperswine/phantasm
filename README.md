@@ -237,3 +237,9 @@ This is a link-time adapter test. Arbitrary callbacks, managed values,
 ownership, actors and a general FP-RISC calling convention are untested.
 The test exercises high bits, wraparound and register preservation. Inspect
 `build/interop/interop.txt` for the linked code.
+
+### Optional type model checks
+
+The [Sol models](models/README.md) check control-flow joins and memory
+access rules. The test driver also compares all 880 modeled accesses
+with the Phantasm checker.

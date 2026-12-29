@@ -1,0 +1,146 @@
+# Intent: type one memory operation after lookup of the base and field.
+# The effective pointer carries region, width and permission. For a scalar
+# cell the permission is rw and the region controls writes. For a UART
+# field the permission comes from its registers declaration.
+import "facts.srs".
+
+# Check.loadWidths and storeWidth. First width is the memory access, second
+# is the register result. RV64 lw uses Phantasm's signed u32 convention.
+A lb decode  = read u8 A op.
+A lbu decode = read u8 u8 op.
+A lh decode  = read u16 A op.
+A lhu decode = read u16 u16 op.
+A lw decode  = read u32 u32 op.
+A lwu decode = read u32 u64 op.
+A ld decode  = read u64 u64 op.
+A sb decode  = write u8 unchanged op.
+A sh decode  = write u16 unchanged op.
+A sw decode  = write u32 unchanged op.
+A sd decode  = write u64 unchanged op.
+
+# Layout.checkWidth for RV32 and RV64, with a store leaving no result.
+A u8 fits = true.
+A u16 fits = true.
+A u32 fits = true.
+u32 u64 fits = false.
+u64 u64 fits = true.
+A unchanged fits = true.
+
+ro memory space = true.
+mut memory space = true.
+io memory space = false.
+ro mmio space = false.
+mut mmio space = false.
+io mmio space = true.
+R read regionAllows = true.
+ro write regionAllows = false.
+mut write regionAllows = true.
+io write regionAllows = true.
+rw D fieldAllows = true.
+ro read fieldAllows = true.
+ro write fieldAllows = false.
+wo read fieldAllows = false.
+wo write fieldAllows = true.
+
+A Ptr S K access = A Ptr S (A K decode) typeOp.
+A (R W P ptr) S (D B T op) typeOp =
+  (((R S space) ((R D regionAllows) (P D fieldAllows) both) both)
+   ((W B same) ((A B fits) (A T fits) both) both) both)
+  T reject select.
+
+# Independent policy: classify by capability, then by opcode rather than
+# reusing decode, fits or any of the checker-side guards.
+ro rw memory rights = reader.
+mut rw memory rights = duplex.
+io P memory rights = blocked.
+ro rw mmio rights = blocked.
+mut rw mmio rights = blocked.
+io ro mmio rights = reader.
+io wo mmio rights = writer.
+io rw mmio rights = duplex.
+reader load permits = true.
+reader store permits = false.
+writer load permits = false.
+writer store permits = true.
+duplex D permits = true.
+blocked D permits = false.
+
+# kind, cell width, requires RV64, expected result
+A lb spec = load u8 false A contract.
+A lbu spec = load u8 false u8 contract.
+A lh spec = load u16 false A contract.
+A lhu spec = load u16 false u16 contract.
+A lw spec = load u32 false u32 contract.
+A lwu spec = load u32 true u64 contract.
+A ld spec = load u64 true u64 contract.
+A sb spec = store u8 false unchanged contract.
+A sh spec = store u16 false unchanged contract.
+A sw spec = store u32 false unchanged contract.
+A sd spec = store u64 true unchanged contract.
+
+reject accepted = false.
+unchanged accepted = true.
+u8 accepted = true.
+u16 accepted = true.
+u32 accepted = true.
+u64 accepted = true.
+reject outcome = 0.
+unchanged outcome = 1.
+u8 outcome = 2.
+u16 outcome = 3.
+u32 outcome = 4.
+u64 outcome = 5.
+
+# A successful access must have authority and the right machine type.
+S (R W P ptr) (D B Wide T contract) allowed = (R P S rights) D permits.
+A (R W P ptr) (D B Wide T contract) legal =
+  (W B same) (Wide (A u64 same) true select) both.
+X (D B Wide T contract) correct = (X outcome) (T outcome) sameNat.
+
+# Each step selects one dimension. All partial choices stay inside pending.
+init = start pending.
+start pending --> u32 pending. [rv32]
+start pending --> u64 pending. [rv64]
+u32 pending --> (u32 chooseRegion) pending. [wordMachine]
+u64 pending --> (u64 chooseRegion) pending. [wideMachine]
+(A chooseRegion) pending --> (A ro rw base) pending. [constant]
+(A chooseRegion) pending --> (A mut rw base) pending. [mutable]
+(A chooseRegion) pending --> (A io ro base) pending. [statusPort]
+(A chooseRegion) pending --> (A io wo base) pending. [commandPort]
+(A chooseRegion) pending --> (A io rw base) pending. [dataPort]
+(A R P base) pending --> (A (R u8 P ptr) chooseSpace) pending. [byte]
+(A R P base) pending --> (A (R u16 P ptr) chooseSpace) pending. [half]
+(A R P base) pending --> (A (R u32 P ptr) chooseSpace) pending. [word]
+(A R P base) pending --> (A (R u64 P ptr) chooseSpace) pending. [double]
+(A Ptr chooseSpace) pending --> (A Ptr memory chooseOp) pending. [normal]
+(A Ptr chooseSpace) pending --> (A Ptr mmio chooseOp) pending. [device]
+(A Ptr S chooseOp) pending --> (A Ptr S lb selected) pending. [trylb]
+(A Ptr S chooseOp) pending --> (A Ptr S lbu selected) pending. [trylbu]
+(A Ptr S chooseOp) pending --> (A Ptr S lh selected) pending. [trylh]
+(A Ptr S chooseOp) pending --> (A Ptr S lhu selected) pending. [trylhu]
+(A Ptr S chooseOp) pending --> (A Ptr S lw selected) pending. [trylw]
+(A Ptr S chooseOp) pending --> (A Ptr S lwu selected) pending. [trylwu]
+(A Ptr S chooseOp) pending --> (A Ptr S ld selected) pending. [tryld]
+(A Ptr S chooseOp) pending --> (A Ptr S sb selected) pending. [trysb]
+(A Ptr S chooseOp) pending --> (A Ptr S sh selected) pending. [trysh]
+(A Ptr S chooseOp) pending --> (A Ptr S sw selected) pending. [trysw]
+(A Ptr S chooseOp) pending --> (A Ptr S sd selected) pending. [trysd]
+(A Ptr S K selected) pending --> A Ptr S K (A Ptr S K access) checked. [verify]
+
+X pending done = false.
+A Ptr S K T checked done = true.
+X pending authority = true.
+A Ptr S K T checked authority = (T accepted) (S Ptr (A K spec) allowed) true select.
+X pending widths = true.
+A Ptr S K T checked widths = (T accepted) (A Ptr (A K spec) legal) true select.
+X pending result = true.
+A Ptr S K T checked result = (T accepted) (T (A K spec) correct) true select.
+X pending complete = true.
+A Ptr S K T checked complete =
+  ((S Ptr (A K spec) allowed) (A Ptr (A K spec) legal) both) (T accepted) true select.
+
+check eventually done. [reachesVerdict]
+check always authority. [permissionsAndSpace]
+check always widths. [widthAndArchitecture]
+check always result. [loadResultAndStoreEffect]
+check always complete. [legalOperationsAccepted]

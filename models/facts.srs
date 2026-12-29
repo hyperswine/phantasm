@@ -1,0 +1,37 @@
+# Shared fragment of Syntax.Ty and Check.Fact. A bare u32 means Value (UInt U32).
+# Distinct small tags give total equality on the finite domain, including lost.
+z z sameNat = true.
+s(X) z sameNat = false.
+z s(Y) sameNat = false.
+s(X) s(Y) sameNat = X Y sameNat.
+true X both = X.
+false X both = false.
+true X either = true.
+false X either = X.
+true X Y select = X.
+false X Y select = Y.
+
+lost tag = 0.
+zero tag = 1.
+u8 tag = 2.
+u16 tag = 3.
+u32 tag = 4.
+u64 tag = 5.
+(ro u8 ptr) tag = 6.
+(mut u8 ptr) tag = 7.
+(ro u32 ptr) tag = 8.
+(mut u32 ptr) tag = 9.
+(io uart ptr) tag = 10.
+(original s0) tag = 11.
+(clobbered callee) tag = 12.
+A B same = (A tag) (B tag) sameNat.
+
+u8 integer = true.
+u16 integer = true.
+u32 integer = true.
+u64 integer = true.
+zero integer = false.
+lost integer = false.
+(R T ptr) integer = false.
+(original R) integer = false.
+(clobbered F) integer = false.
