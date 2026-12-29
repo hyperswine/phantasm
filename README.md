@@ -201,12 +201,13 @@ outside this prototype.
 
 ## Run the machine tests
 
-The fixture uses Python 3, GNU `riscv64-unknown-elf-` binutils 2.43.1 and
-`qemu-system-riscv64` 11.2.0. It rejects other tool versions for reproducibility.
-Run Python with assertions enabled.
+The fixture is a Sol script (`sol` from the FP-RISC toolchain, 0.24 or
+later), run from the repository root. It uses GNU `riscv64-unknown-elf-`
+binutils 2.43.1 and `qemu-system-riscv64` 11.2.0, and rejects other tool
+versions for reproducibility.
 
 ```sh
-python3 test/rv64.py "$(cabal list-bin exe:phantasm)"
+sol test/rv64.sol "$(cabal list-bin exe:phantasm)"
 ```
 
 The test first checks the unchanged [hello example](examples/hello.ph).
@@ -222,9 +223,9 @@ pre-link listing, object and linked instructions respectively.
 
 ```sh
 ph="$(cabal list-bin exe:phantasm)"
-python3 test/firmware.py "$ph"
+sol test/firmware.sol "$ph"
 # Include the QOS driver test with a sibling checkout
-python3 test/firmware.py "$ph" ../qos
+sol test/firmware.sol "$ph" ../qos
 ```
 
 The standalone run additionally needs `qemu-system-riscv32`. It checks
@@ -252,7 +253,7 @@ arguments and results. Build `fpr` in a checkout at
 `80c0797a38277f198588d87455f677ec729b3d59`, then run
 
 ```sh
-python3 test/interop.py "$(cabal list-bin exe:phantasm)" ../fprisc
+sol test/interop.sol "$(cabal list-bin exe:phantasm)" ../fprisc
 ```
 
 The fixture checks the checkout revision and the compiler-generated
