@@ -14,9 +14,13 @@ import Text.Parsec hiding (Line, label, labels, (<|>))
 import Text.Parsec.Pos (newPos)
 import Text.Parsec.String (Parser)
 
-data Sort = RegArg | Ident | Val | TypeArg | Instr | LoadArg | StoreArg | BinaryArg
+data Sort = RegArg | Ident | Val | TypeArg | Instr | LoadArg | StoreArg | BinaryArg | ImmArg | BranchArg
   deriving (Eq,Show)
-data Arg = WordArg String | Literal Integer | TypeValue Shape deriving Show
+-- PrivateLabel is a label of the calling macro, already renamed. Shadowed is
+-- a bare name that is also such a label: fine as a field or symbol, but as a
+-- label it could silently reach a different one in the routine.
+data Arg = WordArg String | PrivateLabel String | Shadowed String | Literal Integer | TypeValue Shape
+  deriving Show
 type Params = M.Map Name Sort
 type Signatures = M.Map Name [Sort]
 data Scope = Scope { bindings :: M.Map Name Arg, prefix :: String, site :: Line }
@@ -41,21 +45,40 @@ run env e = getCompose e env
 quoted :: Parser Name
 quoted = char '\'' *> name
 
+-- The spelling of each kind in source, for signatures and messages.
+kindNames :: [(String,Sort)]
+kindNames = [("Reg",RegArg),("Ident",Ident),("Val",Val),("Type",TypeArg),("Instr",Instr),("Load",LoadArg),
+             ("Store",StoreArg),("Binary",BinaryArg),("Imm",ImmArg),("Branch",BranchArg)]
+
+kindName :: Sort -> String
+kindName k = concat [s | (s,v) <- kindNames, v == k]
+
+instrSorts :: [Sort]
+instrSorts = [LoadArg,StoreArg,BinaryArg,ImmArg,BranchArg]
+
 compatible :: Sort -> Sort -> Bool
-compatible want got = want == got || (want == Instr && got `elem` [LoadArg,StoreArg,BinaryArg])
+compatible want got = want == got || (want == Instr && got `elem` instrSorts)
 
 parameter :: Params -> Sort -> (Arg -> Either String a) -> Form a
 parameter ps want f = Compose $ do
   n <- quoted
   case M.lookup n ps of
     Nothing -> fail ("unknown parameter '" ++ n)
-    Just got -> unless (compatible want got || (got == Instr && want `elem` [LoadArg,StoreArg,BinaryArg]))
-      (fail ("wrong kind for '" ++ n ++ ", expected " ++ show want))
+    Just got -> unless (compatible want got || (got == Instr && want `elem` instrSorts))
+      (fail ("wrong kind for '" ++ n ++ ", expected " ++ kindName want))
   pure (resolve (\env -> maybe (Left ("missing argument " ++ n)) f (M.lookup n (bindings env))))
 
 word :: Arg -> Either String String
 word (WordArg s) = Right s
+word (Shadowed s) = Right s
+word (PrivateLabel _) = Left "a private label can only be used as a label"
 word _ = Left "expected name"
+
+labelWord :: Arg -> Either String String
+labelWord (PrivateLabel s) = Right s
+labelWord (Shadowed s) = Left ("label " ++ s ++ " is ambiguous: pass ." ++ s
+                               ++ " for the macro's own label, or rename that label")
+labelWord x = word x
 
 integer :: Params -> Form Integer
 integer ps = parameter ps Val get <|> fixed (option id (symbol "-" $> negate) <*> number)
@@ -70,7 +93,11 @@ bounded msg lo hi p = Compose $ do
     if n < lo || n > hi then Left msg else Right (fromInteger n)
 
 identifier :: Params -> Form Name
-identifier ps = concatName <|> parameter ps Ident word <|> fixed name
+identifier ps = identifierAs ps word
+
+-- The function decides what a single quoted parameter may stand for.
+identifierAs :: Params -> (Arg -> Either String Name) -> Form Name
+identifierAs ps use = concatName <|> parameter ps Ident use <|> fixed name
   where
     concatName = Compose $ do
       a <- symbol "{{" *> getCompose (parameter ps Ident word)
@@ -96,13 +123,16 @@ opNames :: Sort -> [String]
 opNames LoadArg = loads
 opNames StoreArg = stores
 opNames BinaryArg = binaries
+opNames ImmArg = immediates
+opNames BranchArg = branches
 opNames Instr = loads ++ stores ++ binaries ++ immediates ++ branches
 opNames _ = []
 
-argument :: Params -> Sort -> Form Arg
-argument ps k = case k of
+argument :: Params -> Maybe Labels -> Sort -> Form Arg
+argument ps locals k = case k of
   RegArg -> parameter ps k Right <|> fixed (WordArg <$> reg)
-  Ident -> WordArg <$> identifier ps
+  -- Forward a parameter unchanged, so that nested calls keep what it stands for.
+  Ident -> parameter ps Ident Right <|> (PrivateLabel <$> ownLabel) <|> (classify <$> identifier ps)
   Val -> Literal <$> integer ps
   TypeArg -> parameter ps k Right <|> fixed (TypeValue <$> shape)
   _ -> Compose $ do
@@ -110,22 +140,34 @@ argument ps k = case k of
     pure $ resolve $ \env -> do
       op <- run env e
       if op `elem` opNames k then Right (WordArg op)
-        else Left ("expected " ++ show k ++ " mnemonic, got " ++ op)
+        else Left ("expected " ++ kindName k ++ " mnemonic, got " ++ op)
+  where
+    ownLabel = Compose (symbol "." *> maybe (fail "pass a routine's label without the dot")
+                                          (getCompose . privateLabel) locals)
+    classify n | maybe False (M.member ('.':n)) locals = Shadowed n
+               | otherwise = WordArg n
 
 -- Numeric labels are private to this expansion. A number has one definition,
 -- so direction errors are unambiguous and diagnosed even in unused macros.
 type Labels = M.Map String Int
 
+-- The rest of a dotted label that this macro defines, in its own namespace.
+privateLabel :: Labels -> Form Name
+privateLabel table = Compose $ do
+  n <- name
+  unless (M.member ('.':n) table) (fail ("unknown macro label ." ++ n))
+  pure (resolve (\env -> Right (prefix env ++ "local_" ++ n)))
+
 instruction :: Params -> Maybe Labels -> Int -> Form Op
 instruction ps locals line = choiceF
   [ Label <$> (definition <* sym ":")
-  , attempt (Immediate <$> op Instr <*> dest <*> r <* comma <*> imm)
+  , attempt (Immediate <$> op ImmArg <*> dest <*> r <* comma <*> imm)
   , attempt (Binary <$> op BinaryArg <*> dest <*> r <* comma <*> r)
   , kw "lui" *> (Lui <$> dest <*> integer ps)
   , kw "mmio" *> access MMIO
   , attempt (access Memory)
   , kw "fence" *> kw "iorw" *> comma *> kw "iorw" $> Fence
-  , Branch <$> op Instr <*> r <* comma <*> r <* comma <*> target
+  , Branch <$> op BranchArg <*> r <* comma <*> r <* comma <*> target
   , kw "jal" *> kw "zero" *> comma *> (Jump <$> target)
   , kw "csrr" *> (ReadCSR <$> dest <*> fixed (choice [keyword n $> n | n <- ["mcause","mepc","mtval"]]))
   , kw "csrw" *> kw "mepc" *> sym "<-" *> (WritePC <$> r)
@@ -158,14 +200,8 @@ instruction ps locals line = choiceF
       maybe (Left ("wrong instruction class for " ++ n)) Right (lookup n ops)) <|> fixed opcode
     private n = Compose (pure (resolve (\env -> Right (prefix env ++ n))))
     dotted = sym "." *> (external <|> local)
-    external = Compose (lookAhead (oneOf "'{") *> getCompose ident)
-    local = Compose $ do
-      n <- name
-      case locals of
-        Nothing -> pure (pure n)
-        Just table -> do
-          unless (M.member ("." ++ n) table) (fail ("unknown macro label ." ++ n))
-          getCompose (private ("local_" ++ n))
+    external = Compose (lookAhead (oneOf "'{") *> getCompose (identifierAs ps labelWord))
+    local = maybe (fixed name) privateLabel locals
     definition = dotted <|> Compose (do
       n <- lexeme (many1 digit)
       when (locals == Nothing) (fail "numeric labels require a macro")
@@ -212,12 +248,14 @@ parseSource file input = do
     block i rest = case span indented rest of
       ([],_) -> at i "expected indented body"
       pair -> Right pair
-    kind = choice [keyword k $> v | (k,v) <- [("Reg",RegArg),("Ident",Ident),("Val",Val),("Type",TypeArg),
-                                              ("Instr",Instr),("Load",LoadArg),("Store",StoreArg),("Binary",BinaryArg)]]
-    header = (,) <$> name <* symbol ":" <* keyword "macro" <*> many kind
+    kind = name >>= \k -> maybe (fail ("unknown operand kind " ++ k ++ ", expected "
+                                      ++ unwords (map fst kindNames))) pure (lookup k kindNames)
+    macroName = name <* symbol ":" <* keyword "macro"
+    isMacro row = either (const False) (const True) (parseRow row (macroName *> many anyChar))
     split [] = Right []
     split (row@(i,s):rest)
-      | Right (n,ks) <- parseRow row header = do
+      | isMacro row = do
+          (n,ks) <- parseRow row ((,) <$> macroName <*> many kind)
           when (indented row) (at i "macro must start at left margin")
           case rest of
             [] -> at i "missing macro equation"
@@ -234,7 +272,7 @@ parseSource file input = do
       | otherwise = (Single (i,s) :) <$> split rest
     add m (Definition i n ks _ _) = do
       when (M.member n m) (at i ("duplicate macro " ++ n))
-      when (n `elem` opNames Instr ++ words "lui mmio fence jal csrr csrw mret pseudo field pad section struct registers device layout extension trap extern export")
+      when (n `elem` opNames Instr ++ words "lui mmio fence jal csrr csrw mret pseudo field pad section struct registers device layout extension trap extern export macro")
         (at i ("reserved macro name " ++ n))
       pure (M.insert n ks m)
     add m _ = Right m
@@ -255,7 +293,7 @@ parseSource file input = do
     nodeParser sigs ps ls i = choice
       [ MemberDef <$> getCompose (member ps)
       , do (n,ks) <- try (do n <- name; maybe parserZero (pure . (,) n) (M.lookup n sigs))
-           let arg k = getCompose (argument ps k) <?> ("argument of " ++ n ++ " (" ++ show k ++ ")")
+           let arg k = getCompose (argument ps ls k) <?> ("argument of " ++ n ++ " (" ++ kindName k ++ ")")
            args <- mapM arg ks
            more <- optionMaybe (lookAhead (noneOf "#\r"))
            when (more /= Nothing) (fail ("too many arguments for " ++ n))

@@ -242,4 +242,4 @@ The test exercises high bits, wraparound and register preservation. Inspect
 
 The [Sol models](models/README.md) check control-flow joins and memory
 access rules. The test driver also compares all 880 modeled accesses
-with the Phantasm checker.
+and all 169 pairs of joined facts with the Phantasm checker.

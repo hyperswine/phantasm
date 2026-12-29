@@ -29,11 +29,12 @@ data Sig = Sig [Ty] (Maybe Ty) deriving (Eq,Show)
 data Section = RO | RW | BSS deriving (Eq, Show, Ord)
 data Init = Bytes [Int] | Scalar Integer | Reserve deriving Show
 data Access = ROField | WOField | RWField deriving (Eq,Show)
+data LayoutKind = StructLayout | RegisterLayout | ExplicitLayout deriving (Eq,Show)
 data Field = Field Name Width (Maybe Int) Access
            | Placed Line Name Width Int | Pad Line Int deriving Show
 data Kind = Local | Export | Trap deriving (Eq,Show)
 data Decl = Object Line Section Name Int Shape Init
-          | Layout Line Bool Name [Field]
+          | Layout Line LayoutKind Name [Field]
           | Device Line Name Name Integer
           | Zicsr Line
           | Extern Line Name Sig
@@ -142,7 +143,7 @@ literal = lexeme (string "b\"" *> many byte <* char '"')
 
 data Statement = Section (Maybe Section) | External Name Sig
                | Function Kind Name Sig | Storage Name Int Shape
-               | Registers Bool Name [Field] | Peripheral Name Name Integer | Extension
+               | Registers LayoutKind Name [Field] | Peripheral Name Name Integer | Extension
                | Define Name | Initialize Name Init | Instruction Op
 
 statement :: Parser Statement
@@ -150,8 +151,8 @@ statement = choice
   [ keyword "section" *> (Section <$> choice [keyword "text" $> Nothing,
       keyword "rodata" $> Just RO, keyword "data" $> Just RW, keyword "bss" $> Just BSS])
   , keyword "extension" *> keyword "zicsr" $> Extension
-  , keyword "struct" *> layout False
-  , keyword "registers" *> layout True
+  , keyword "struct" *> layout StructLayout
+  , keyword "registers" *> layout RegisterLayout
   , keyword "device" *> (Peripheral <$> name <* symbol ":" <*> name <* symbol "=" <*> number)
   , keyword "trap" *> (Function Trap <$> name <* symbol ":" <*> signature)
   , keyword "extern" *> (External <$> name <* symbol ":" <*> signature)
@@ -159,8 +160,8 @@ statement = choice
   , try (lookAhead (name *> oneOf ":=")) *> declaration
   ]
   where
-    layout io = Registers io <$> name <* symbol "="
-      <*> between (symbol "{") (symbol "}") (field io `sepBy1` symbol ",")
+    layout kind = Registers kind <$> name <* symbol "="
+      <*> between (symbol "{") (symbol "}") (field (kind == RegisterLayout) `sepBy1` symbol ",")
     field io = do
       n <- name <* symbol ":"
       w <- scalar

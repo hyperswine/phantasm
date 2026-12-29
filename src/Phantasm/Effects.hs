@@ -22,7 +22,8 @@ summaries env body = map describe (M.toAscList groups)
           stack = [show v | Immediate Addi "sp" "sp" v <- ops]
           size = sum (map opSize ops)
       in "  macro " ++ n ++ "#" ++ show k ++ " line " ++ show i
-         ++ " args=[" ++ unwords args ++ "] reads=" ++ list rs ++ " writes=" ++ list ws ++ " memory=" ++ list ms
+         ++ " args=[" ++ unwords args ++ "] reads=" ++ list (map (filter (/= "zero")) rs)
+         ++ " writes=" ++ list ws ++ " memory=" ++ list ms
          ++ " stack-adjustments=[" ++ intercalate "," stack ++ "] bytes=" ++ show size
          ++ " instructions=" ++ show (size `div` 4)
     describe _ = ""

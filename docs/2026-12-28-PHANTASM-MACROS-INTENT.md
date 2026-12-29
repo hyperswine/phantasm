@@ -62,6 +62,22 @@ Numeric labels are private. Define each number at most once per macro. Unquoted 
 
 Pass an `Ident` explicitly to address a caller's local label. The dot is part of the label syntax, not the argument. Identifier composition inserts a literal underscore.
 
+A macro passes its own label to another macro with the dot. A bare name always belongs to the routine.
+
+```text
+skip_zero : macro Reg Ident
+skip_zero 'r 'to =
+  beq 'r, zero, .'to
+
+bump_nonzero : macro Reg
+bump_nonzero 'r =
+  skip_zero 'r .done
+  addi 'r <- 'r, 1
+  .done:
+```
+
+Here the branch reaches the `.done` of this expansion, even if the routine has a `.done` too. Passing the bare `done` is an error when the callee uses it as a label. It remains valid as a field or symbol name. A private label cannot be used as a symbol or field, or be composed into another name. Numeric labels cannot be passed.
+
 ```text
 jump_to : macro Ident Ident
 jump_to 'left 'right =
@@ -77,11 +93,11 @@ Recursive definitions, including indirect cycles, are rejected even when unused.
 | Kind | Accepted argument |
 |---|---|
 | `Reg` | A physical register accepted by Phantasm |
-| `Ident` | An identifier for a symbol, field or caller-visible label |
+| `Ident` | An identifier for a symbol, field or caller-visible label, or a dotted private label of the calling macro |
 | `Val` | An integer literal, checked against each operand's range |
 | `Type` | A scalar field width or named layout in qualified field access |
 | `Instr` | Load, store, binary, immediate or conditional branch mnemonic compatible with the operand form |
-| `Load`, `Store`, `Binary` | A mnemonic from the corresponding instruction family |
+| `Load`, `Store`, `Binary`, `Imm`, `Branch` | A mnemonic from the corresponding instruction family |
 
 ```text
 load_at : macro Load Reg Reg Val
@@ -187,7 +203,7 @@ console driver fixture. It does not boot the full QOS kernel. To repeat
 the comparison, run `python3 test/firmware.py "$(cabal list-bin exe:phantasm)" /path/to/pinned/qos`.
 Without the QOS argument the test still compares both UART objects.
 The RV32 and RV64 matrix also assembles and links repeated nested labels
-and PC-relative address pairs. The compiler suite adds 51 macro and layout
+and PC-relative address pairs. The compiler suite adds 68 macro and layout
 checks to the original 126 cases.
 
 ## References

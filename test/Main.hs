@@ -218,6 +218,16 @@ macroChecks = do
       buildName = def "place : macro Ident Ident" "place 'x 'y =" [".{{'x}_{'y}}:"]
       plus = def "combine : macro Binary Reg Reg" "combine 'f 'a 'b =" ["'f 'a <- 'a, 'b"]
       tick = def "tick : macro" "tick =" ["addi t0 <- zero, 1"]
+      -- A private label handed to another macro, next to a caller label of
+      -- the same name. The branch must reach the private one or be refused.
+      skip = def "skip : macro Reg Ident" "skip 'r 'to =" ["beq 'r, zero, .'to"]
+      pass = def "pass : macro Reg Ident" "pass 'r 'to =" ["skip 'r 'to"]
+      bump arg = skip ++ pass ++ def "bump : macro Reg" "bump 'r =" ["pass 'r " ++ arg,"addi 'r <- 'r, 1",".done:"]
+      twoDone arg = bump arg ++ routine "u64 -> u64" ["bump a0","addi a0 <- a0, 100",".done:",ret]
+      -- The same word may still name a field while a private label has it.
+      fieldWord = "struct Pair = { done:u32 }\n"
+        ++ def "get : macro Ident" "get 'f =" ["lw a0 <- Pair.'f[a0]"]
+        ++ def "wrap : macro" "wrap =" ["get done",".done:"] ++ routine "*Pair -> u32" ["wrap",ret]
       deep n = "m" ++ show (n :: Int)
       tree fan n = concat [def (deep i ++ " : macro") (deep i ++ " =")
                        (if i == n then ["addi t0 <- zero, 0"] else replicate fan (deep (i+1))) | i <- [0..n]]
@@ -226,26 +236,40 @@ macroChecks = do
         [ ("macro twice#1",nested), ("m$2_num_2",nested), ("m$3_num_2",nested)
         , ("bytes=24 instructions=6",nested), ("in twice#1 -> line 10: in loop#2",nested)
         , ("reads=a0 writes=a0 memory=Memory:lw:read4",get "Instr" "lw a0 a0 0")
+        , ("reads=- writes=t0",tick ++ plain ["tick",ret])
+        , ("addi a0, a0, 1",def "step : macro Imm Reg Val" "step 'op 'r 'k =" ["'op 'r <- 'r, 'k"]
+                              ++ routine "u64 -> u64" ["step addi a0 1",ret])
+        , ("bne a0, zero",def "when_if : macro Branch Reg Ident" "when_if 'b 'r 't =" ["'b 'r, zero, .'t"]
+                            ++ routine "u64 -> none" ["when_if bne a0 out",".out:",ret])
         , ("lw a0, 4(a0)",accessPair), ("layout Pair size=12 align=4",accessPair)
         , ("pad 2 at +10",accessPair), ("in member#",accessPair)
         , ("add a0, a0, a0",plus ++ routine "u64 -> u64" ["combine add a0 a0",ret])
         , ("_a_b:",buildName ++ plain ["place a b",ret])
         , ("local_top",def "spin : macro" "spin =" [".top:","jal zero, .top"] ++ plain ["spin"])
         , ("stack-adjustments=[-16,16]",def "frame : macro" "frame =" ["addi sp <- sp, -16","addi sp <- sp, 16"] ++ plain ["frame",ret])
+        , ("beq a0, zero, .Lph_13_m$1_local_done",twoDone ".done"), ("args=[a0 .m$1_local_done]",twoDone ".done")
+        , ("lw a0, 0(a0)",fieldWord)
         , (".Lhi_3_2",bytes) ]
       no =
         [ ("recursive macro",def "a : macro" "a =" ["b"] ++ def "b : macro" "b =" ["a"] ++ plain [ret])
         , ("limit exceeded",tree 1 32), ("expansion limit",tree 2 16)
         , ("duplicate macro",tick ++ tick ++ plain [ret])
+        , ("reserved macro name macro",def "macro : macro" "macro =" [ret] ++ plain [ret])
         , ("duplicate macro parameter",def "m : macro Reg Reg" "m 'x 'x =" [ret])
         , ("unknown parameter",def "m : macro" "m =" ["addi 'x <- zero, 0"])
         , ("wrong kind",def "m : macro Val" "m 'x =" ["addi 'x <- zero, 0"])
+        , ("wrong kind",def "m : macro Load Reg Reg" "m 'op 'a 'b =" ["'op 'a <- 'b, 1"] ++ plain [ret])
+        , ("wrong kind",def "m : macro Load Reg Reg Ident" "m 'op 'a 'b 't =" ["'op 'a, 'b, .'t"] ++ plain [ret])
+        , ("expected Imm mnemonic",def "step : macro Imm Reg Val" "step 'op 'r 'k =" ["'op 'r <- 'r, 'k"]
+                    ++ routine "u64 -> u64" ["step add a0 1",ret])
+        , ("expected Branch mnemonic",def "when_if : macro Branch Reg Ident" "when_if 'b 'r 't =" ["'b 'r, zero, .'t"]
+                       ++ routine "u64 -> none" ["when_if addi a0 out",".out:",ret])
         , ("argument of fetch",get "Load" "lw a0 a0")
         , ("too many arguments",get "Load" "lw a0 a0 0 t0")
         , ("unknown or reserved register",get "Load" "lw r3 a0 0")
-        , ("LoadArg",get "Load" "sw a0 a0 0")
+        , ("expected Load mnemonic",get "Load" "sw a0 a0 0")
         , ("wrong instruction class",get "Instr" "sw a0 a0 0")
-        , ("BinaryArg",plus ++ plain ["combine sb a0 a0",ret])
+        , ("expected Binary mnemonic",plus ++ plain ["combine sb a0 a0",ret])
         , ("12-bit",get "Load" "lw a0 a0 2048")
         , ("misaligned",get "Load" "lw a0 a0 1")
         , ("pointer to U8",get "Load" "lbu a0 a0 0")
@@ -253,6 +277,12 @@ macroChecks = do
         , ("unresolved numeric",def "bad : macro" "bad =" ["1:","jal zero, 1f"])
         , ("duplicate macro label",def "bad : macro" "bad =" ["1:","1:",ret])
         , ("unknown macro label",def "bad : macro" "bad =" ["jal zero, .caller"])
+        , ("label done is ambiguous",twoDone "done"), ("unknown macro label",twoDone ".other")
+        , ("without the dot",skip ++ routine "u64 -> none" ["skip a0 .out",".out:",ret])
+        , ("only be used as a label",def "name : macro Ident" "name 'n =" ["pseudo call 'n"]
+             ++ def "bad : macro" "bad =" ["name .here",".here:"] ++ plain ["bad",ret])
+        , ("unknown operand kind Foo",def "m : macro Reg Foo" "m 'a 'b =" [ret])
+        , ("argument of tick2 (Reg)",def "tick2 : macro Reg" "tick2 'r =" ["addi 'r <- zero, 1"] ++ plain ["tick2",ret])
         , ("out of range",tick ++ plain (["beq zero, zero, .out"] ++ replicate 1024 "tick" ++ [".out:",ret]))
         , ("unbalanced",def "push : macro" "push =" ["addi sp <- sp, -16"] ++ plain ["push",ret])
         , ("gap or overlap",layout ["field a:u8 @0","field b:u32 @4"])

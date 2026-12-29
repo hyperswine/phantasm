@@ -24,11 +24,13 @@ render view env decls = unlines (header ++ concat groups)
     (_,groups) = mapAccumL emit M.empty decls
     choose asm listing = if view == Assembly then asm else listing
     emit offsets (Zicsr _) = (offsets,[])
-    emit offsets (Layout _ io typ fs) =
+    emit offsets (Layout _ kind typ fs) =
       let t = ps M.! typ
-          tag = case fs of
-            Field{}:_ -> if io then "registers" else "struct"
-            _ -> "layout"
+          io = kind == RegisterLayout
+          tag = case kind of
+            StructLayout -> "struct"
+            RegisterLayout -> "registers"
+            ExplicitLayout -> "layout"
           heading = printf "%s %s size=%d align=%d" (tag :: String)
                         typ (bytes t) (alignment t)
           item end (Pad l k) = (end+k,"  pad " ++ show k ++ " at +" ++ show end ++ " line " ++ show l)

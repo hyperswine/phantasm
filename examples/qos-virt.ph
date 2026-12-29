@@ -14,7 +14,7 @@ select_uart 'addr 'base 'data =
   pseudo mmio 'base <- &con0
   beq 'addr, 'base, .'data
 
-route_offset : macro Instr Reg Reg Reg Val Ident
+route_offset : macro Branch Reg Reg Reg Val Ident
 route_offset 'branch 'addr 'base 'tmp 'off 'target =
   addi 'tmp <- 'addr, 'off
   'branch 'tmp, 'base, .'target

@@ -75,6 +75,140 @@ def differential(tmp, source):
     print(f"{total} accesses matched ({accepted} accepted), {loads} wrong load types rejected")
 
 
+JOIN_FACTS = [
+    "lost", "zero", "u8", "u16", "u32", "u64",
+    "(ro u8 ptr)", "(mut u8 ptr)", "(ro u32 ptr)", "(mut u32 ptr)",
+    "(io uart ptr)", "(original s0)", "(clobbered callee)",
+]
+UNUSABLE = ("lost", "(clobbered callee)")
+VALUE_TYPES = {
+    "u8": "u8", "u16": "u16", "u32": "u32", "u64": "u64",
+    "(ro u8 ptr)": "*u8", "(mut u8 ptr)": "*mut u8",
+    "(ro u32 ptr)": "*u32", "(mut u32 ptr)": "*mut u32",
+}
+
+
+def parse_terms(text):
+    tokens, cur, depth = [], [], 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+            cur.append(ch)
+        elif ch == ")":
+            depth -= 1
+            cur.append(ch)
+        elif ch.isspace() and depth == 0:
+            if cur:
+                tokens.append("".join(cur))
+                cur = []
+        else:
+            cur.append(ch)
+    if cur:
+        tokens.append("".join(cur))
+    return tokens
+
+
+def join_setup(fact, reg):
+    if fact == "lost":
+        return []
+    if fact == "zero":
+        return ["  addi t1 <- zero, 0"]
+    if fact in VALUE_TYPES:
+        return [f"  addi t1 <- {reg}, 0"]
+    if fact == "(io uart ptr)":
+        return ["  pseudo mmio t1 <- &port"]
+    if fact == "(original s0)":
+        return ["  addi t1 <- s0, 0"]
+    if fact == "(clobbered callee)":
+        return ["  pseudo call callee"]
+    raise SystemExit(f"unknown join fact: {fact}")
+
+
+def join_probe(lhs, rhs, ret, tail):
+    """Join lhs with rhs, then run tail. The checker follows the fall-through
+    path first and stops at the first bad use, so a fact that cannot be used
+    alone goes on the branch. Otherwise the probe would fail before the join."""
+    arg0 = VALUE_TYPES.get(lhs, "u64")
+    arg1 = VALUE_TYPES.get(rhs, "u64")
+    first, second = join_setup(lhs, "a0"), join_setup(rhs, "a1")
+    if lhs in UNUSABLE:
+        first, second = second, first
+    lines = [
+        "registers Port = { data: u8 @0 ro }",
+        "device port : Port = 0x10000000",
+        "section text",
+        "extern callee : none -> none",
+        f"probe : {arg0}, {arg1} -> {ret}",
+        "probe =",
+        "  addi sp <- sp, -16",
+        "  sd 8[sp] <- ra",
+        "  beq s1, zero, .second",
+        *first,
+        "  jal zero, .join",
+        ".second:",
+        *second,
+        ".join:",
+        *tail,
+        "  ld ra <- 8[sp]",
+        "  addi sp <- sp, 16",
+        "  pseudo ret",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def compare_join(program, accepted, fragment=None):
+    p = subprocess.run([sys.argv[1], "check", "--abi", "lp64", "-"],
+                       input=program, capture_output=True, text=True)
+    ok = p.returncode == (0 if accepted else 1)
+    if not accepted and fragment and fragment not in p.stderr:
+        ok = False
+    if not ok:
+        raise SystemExit(f"lp64 join expected acceptance={accepted} fragment={fragment!r}\n"
+                         f"{program}{p.stdout}{p.stderr}")
+
+
+def differential_joins(tmp, source):
+    queries = tmp / "join_queries.srs"
+    rules = source[:source.index("init =")]
+    total = 0
+    for lhs in JOIN_FACTS:
+        batch = " ".join(f"({lhs} {rhs} join)" for rhs in JOIN_FACTS)
+        queries.write_text(rules + f"init = begin. begin --> [{batch}] batch. [query]\n")
+        output = sol("run", queries)
+        if not output.startswith("[") or not output.endswith("] batch"):
+            raise SystemExit(output)
+        results = parse_terms(output.removeprefix("[").removesuffix("] batch"))
+        if len(results) != len(JOIN_FACTS):
+            raise SystemExit(f"Expected {len(JOIN_FACTS)} join results, got {results}")
+        for rhs, verdict in zip(JOIN_FACTS, results):
+            if verdict == "lost":
+                # Two unusable facts are refused on the first path already.
+                # Only then may the message name the call instead of the join.
+                early = lhs in UNUSABLE and rhs == "(clobbered callee)"
+                frag = "clobbered" if early else "unavailable"
+                compare_join(join_probe(lhs, rhs, "none", ["  addi t2 <- t1, 0"]), False, frag)
+            elif verdict == "(clobbered callee)":
+                compare_join(join_probe(lhs, rhs, "none", ["  addi t2 <- t1, 0"]), False, "clobbered")
+            elif verdict == "(original s0)":
+                compare_join(join_probe(lhs, rhs, "none", ["  addi s0 <- zero, 0", "  addi s0 <- t1, 0"]), True)
+                compare_join(join_probe(lhs, rhs, "none", ["  addi t2 <- t1, 1"]), False, "opaque")
+            elif verdict == "zero":
+                compare_join(join_probe(lhs, rhs, "u8", ["  addi a0 <- t1, 0"]), True)
+                compare_join(join_probe(lhs, rhs, "u64", ["  addi a0 <- t1, 0"]), True)
+            elif verdict in VALUE_TYPES:
+                ty = VALUE_TYPES[verdict]
+                compare_join(join_probe(lhs, rhs, ty, ["  addi a0 <- t1, 0"]), True)
+                wrong = "*mut " + ty[1:] if ty.startswith("*") and not ty.startswith("*mut ") else ("u64" if ty == "u8" else "u8")
+                compare_join(join_probe(lhs, rhs, wrong, ["  addi a0 <- t1, 0"]), False)
+            elif verdict == "(io uart ptr)":
+                compare_join(join_probe(lhs, rhs, "u8", ["  mmio lbu a0 <- Port.data[t1]"]), True)
+                compare_join(join_probe(lhs, rhs, "u8", ["  lbu a0 <- Port.data[t1]"]), False)
+            else:
+                raise SystemExit(f"unexpected join verdict: {verdict}")
+            total += 1
+    print(f"{total} join pairs matched")
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python3 test/type_models.py PATH_TO_PHANTASM")
@@ -91,3 +225,4 @@ if __name__ == "__main__":
             raise SystemExit(trace)
         print("Detected illegal read-only store in mutant")
         differential(tmp, source)
+        differential_joins(tmp, (MODELS / "joins.srs").read_text())

@@ -63,3 +63,12 @@ each verdict with a generated Phantasm program. For each successful load
 it tries an incorrect return type too. This comparison checks acceptance
 and rejection, including rejection during layout validation on RV32.
 It does not compare diagnostic reasons.
+
+The driver also runs the Sol `join` equation on all 169 ordered pairs of
+facts. For each pair it generates an RV64 program that brings the facts to
+a join on two paths, then uses the register as the joined fact allows and,
+for most facts, in a way it forbids. A lost fact must be reported as
+unavailable. The checker follows one path first and stops at the first bad
+use, so a lost or clobbered fact goes on the second path. When both facts
+are unusable, the first path already fails. Those four pairs check only
+the rejection.

@@ -11,6 +11,8 @@ import Phantasm.Layout (Result, bad)
 
 showArg :: Arg -> String
 showArg (WordArg n) = n
+showArg (Shadowed n) = n
+showArg (PrivateLabel n) = '.':n
 showArg (Literal n) = show n
 showArg (TypeValue (Cell w)) = mnemonic w
 showArg (TypeValue (Record n)) = n
@@ -31,7 +33,7 @@ expandMacros (Surface macros items) = do
     top state (i,Body x) = walk code empty [] state (i,x)
     top (b,acc) (i,Explicit n body) = do
       (next,fs) <- foldM (walk field empty []) (b,[]) body
-      pure (next,(Source i [],Registers False n (reverse fs)):acc)
+      pure (next,(Source i [],Registers ExplicitLayout n (reverse fs)):acc)
     code l (Left op) = Right (l,Instruction op)
     code l _ = bad l "field or pad outside layout"
     field _ (Right x) = Right x

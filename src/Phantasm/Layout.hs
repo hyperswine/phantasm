@@ -18,13 +18,12 @@ data Env = Env { profile :: ABI, csr :: Bool, plans :: Plans, symbols :: M.Map N
 
 -- One layout for the checker, the listing and the assembler. Explicit
 -- offsets can leave gaps but may never reorder or alias fields.
-plan :: ABI -> Line -> Bool -> [Field] -> Result Plan
-plan abi l io fs = do
+plan :: ABI -> Line -> LayoutKind -> [Field] -> Result Plan
+plan abi l kind fs = do
   (size,align,table) <- foldM add (0,1,M.empty) fs
-  let explicit = case fs of { Field{}:_ -> False; _ -> True }
   when (M.null table) (bad l "layout needs at least one field")
-  when (explicit && size `mod` align /= 0) (bad l "layout requires explicit tail padding")
-  pure (Plan io (roundUp size align) align table)
+  when (kind == ExplicitLayout && size `mod` align /= 0) (bad l "layout requires explicit tail padding")
+  pure (Plan (kind == RegisterLayout) (roundUp size align) align table)
   where
     roundUp n a = n + (-n) `mod` a
     add (end,a,m) (Pad at k) = do
@@ -56,16 +55,16 @@ environment abi ds = do
   case extensions of
     _:l:_ -> bad l "duplicate extension zicsr"
     _ -> pure ()
-  ps <- foldM declarePlan M.empty [(l,io,n,fs) | Layout l io n fs <- ds]
+  ps <- foldM declarePlan M.empty [(l,kind,n,fs) | Layout l kind n fs <- ds]
   syms <- foldM (declare ps) M.empty ds
   pure (Env abi (not (null extensions)) ps syms)
   where
     insert l n x m
       | M.member n m = bad l ("duplicate symbol " ++ n)
       | otherwise = pure (M.insert n x m)
-    declarePlan m (l,io,n,fs) = do
+    declarePlan m (l,kind,n,fs) = do
       when (n `elem` ["u8","u16","u32","u64","mut","none"]) (bad l "reserved layout name")
-      t <- plan abi l io fs
+      t <- plan abi l kind fs
       insert l n t m
     findPlan ps l io n = case M.lookup n ps of
       Just t | deviceOnly t == io -> pure t
