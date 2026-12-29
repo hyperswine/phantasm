@@ -3,8 +3,7 @@ module Phantasm (ABI(..), parseABI, View(..), compile, compileWithContract) wher
 import Phantasm.Check (check)
 import Phantasm.Emit (render, View(..))
 import Phantasm.Syntax (ABI(..), Decl(..), Kind(..), Sig(..), collectSource)
-import Control.Monad (unless)
-import Data.List (nub)
+import Control.Monad (forM_, unless, when)
 import Phantasm.Expand (expandMacros)
 import Phantasm.Surface (parseSource)
 
@@ -13,7 +12,9 @@ compile abi = compileWithContract abi Nothing
 
 -- Intent: match the compiler's versioned call shapes before emitting a bridge.
 -- The compiler's independent .abirev keys its generated-code cache.
-compileWithContract :: ABI -> Maybe String -> View -> FilePath -> String -> Either String String
+-- The contract comes with the path it was read from, so an error can
+-- point at the contract line or the source line that disagrees.
+compileWithContract :: ABI -> Maybe (FilePath, String) -> View -> FilePath -> String -> Either String String
 compileWithContract abi manifest view path source = do
   surface <- parseSource path source
   concrete <- expandMacros surface
@@ -21,22 +22,54 @@ compileWithContract abi manifest view path source = do
   env <- check abi decls
   case manifest of
     Nothing -> pure ()
-    Just text -> verifyContract abi decls text
+    Just (from, text) -> verifyContract abi decls from text
   pure (render view env decls)
 
-verifyContract :: ABI -> [Decl] -> String -> Either String ()
-verifyContract abi decls text = do
-  (profile, rows) <- case lines text of
-    p:rs@(_:_) -> Right (p, map words rs)
-    _ -> Left "empty word ABI contract"
-  unless (abi `elem` [FprRaw32V1,FprRaw64V1] && parseABI profile == Just abi)
-    (Left "word ABI profile mismatch")
-  let external = [[ "export", n, show (length args)] | Extern _ n (Sig args _) <- decls]
-      provided = [[ "import", n, show (length args)] | Routine _ Export n (Sig args _) _ <- decls]
-      names = [n | [_,n,_] <- rows]
-  unless (length (nub names) == length rows && all (\r -> r `elem` (external ++ provided)) rows
-          && all (`elem` rows) external)
-    (Left "word ABI symbol, direction or arity mismatch")
+-- Each row is `export NAME COUNT` (a compiler export, an extern here) or
+-- `import NAME COUNT` (a compiler import, an export here). Every row and
+-- every extern must have its partner. Other exports here may serve other
+-- clients. Blank lines and CRLF line ends are accepted.
+verifyContract :: ABI -> [Decl] -> FilePath -> String -> Either String ()
+verifyContract abi decls from text = do
+  let numbered = [(n, ws) | (n, ws@(_:_)) <- zip [1 :: Int ..] (map words (lines text))]
+      at n msg = Left (" contract " ++ from ++ ":" ++ show n ++ ": " ++ msg)
+      externs = [(n, (l, length args)) | Extern l n (Sig args _) <- decls]
+      exports = [(n, length args) | Routine _ Export n (Sig args _) _ <- decls]
+      count k = show k ++ (if k == 1 then " argument" else " arguments")
+  unless (abi `elem` [FprRaw32V1,FprRaw64V1])
+    (Left (" contract " ++ from ++ ": --contract needs --abi fpr-raw-rv32-v1 or fpr-raw-rv64-v1, not " ++ abiName abi))
+  rows <- case numbered of
+    [] -> Left (" contract " ++ from ++ ": the word ABI contract is empty")
+    (n, header):rest -> do
+      unless (map parseABI header == [Just abi])
+        (at n ("the contract is for `" ++ unwords header ++ "`, but --abi is " ++ abiName abi))
+      pure rest
+  let row (n, [dir, name, k]) | dir `elem` ["export","import"], [(arity, "")] <- reads k = Right (n, dir, name, arity :: Int)
+      row (n, _) = at n "expected `export NAME COUNT` or `import NAME COUNT`"
+  parsed <- mapM row rows
+  forM_ (zip [0 :: Int ..] parsed) $ \(i, (n, _, name, _)) ->
+    when (name `elem` [m | (_, _, m, _) <- take i parsed]) (at n ("`" ++ name ++ "` is listed twice"))
+  forM_ parsed $ \(n, dir, name, arity) -> case dir of
+    "export" -> case lookup name externs of
+      Just (_, k) | k == arity -> pure ()
+                  | otherwise -> at n ("the compiler exports `" ++ name ++ "` with " ++ count arity ++ ", but the extern here takes " ++ show k)
+      Nothing | name `elem` map fst exports -> at n ("the compiler exports `" ++ name ++ "`, but this file exports it too. Declare it with extern")
+              | otherwise -> at n ("the compiler exports `" ++ name ++ "`, but this file has no `extern " ++ name ++ "`")
+    _ -> case lookup name exports of
+      Just k | k == arity -> pure ()
+             | otherwise -> at n ("the compiler imports `" ++ name ++ "` with " ++ count arity ++ ", but the export here takes " ++ show k)
+      Nothing | name `elem` map fst externs -> at n ("the compiler imports `" ++ name ++ "`, but this file declares it extern. Define and export it")
+              | otherwise -> at n ("the compiler imports `" ++ name ++ "`, but this file has no `export " ++ name ++ "`")
+  forM_ externs $ \(name, (l, _)) ->
+    unless (name `elem` [m | (_, "export", m, _) <- parsed])
+      (Left (show l ++ ": extern `" ++ name ++ "` is not exported by the contract " ++ from))
+
+abiName :: ABI -> String
+abiName LP64 = "lp64"
+abiName ILP32 = "ilp32"
+abiName FprRaw321 = "fpr-raw-321"
+abiName FprRaw32V1 = "fpr-raw-rv32-v1"
+abiName FprRaw64V1 = "fpr-raw-rv64-v1"
 
 parseABI :: String -> Maybe ABI
 parseABI "lp64" = Just LP64

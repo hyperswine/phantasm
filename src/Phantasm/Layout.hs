@@ -71,13 +71,16 @@ environment abi ds = do
       _ -> bad l ((if io then "expected registers " else "expected struct ") ++ n)
     validate _ l (Cell w) = checkWidth abi l w
     validate ps l (Record n) = findPlan ps l False n >> pure ()
-    signatureOK ps l (Sig args out) = do
+    -- Intent: the word contract describes calls that cross to the other
+    -- compiler. A routine that stays inside this file keeps the ordinary
+    -- signature rules, so a bridge can have private helpers.
+    signatureOK boundary ps l (Sig args out) = do
       let types = args ++ maybe [] (:[]) out
       when (abi == FprRaw321 && any (/= UInt U64) types)
         (bad l "fpr-raw-321 only supports unboxed 64-bit integer signatures")
-      when (abi `elem` [FprRaw32V1,FprRaw64V1] &&
+      when (boundary && abi `elem` [FprRaw32V1,FprRaw64V1] &&
             (null args || out == Nothing || length args > 8 || any (/= UInt (native abi)) types))
-        (bad l "raw word v1 requires one to eight XLEN arguments and one XLEN result")
+        (bad l "an extern or export under raw word v1 requires one to eight XLEN arguments and one XLEN result")
       forM_ types $ \ty -> case ty of
         UInt w -> checkWidth abi l w
         Ptr _ t -> validate ps l t
@@ -102,8 +105,8 @@ environment abi ds = do
         unless (sig == Sig [] Nothing && abi `elem` [LP64,ILP32]) (bad l "trap needs none -> none and a standard ABI")
         unless (any isCSR ds) (bad l "trap requires extension zicsr")
         insert l n Handler m
-      Routine l _ n sig _ -> signatureOK ps l sig >> insert l n (Procedure sig) m
-      Extern l n sig -> signatureOK ps l sig >> insert l n (Procedure sig) m
+      Routine l kind n sig _ -> signatureOK (kind == Export) ps l sig >> insert l n (Procedure sig) m
+      Extern l n sig -> signatureOK True ps l sig >> insert l n (Procedure sig) m
       _ -> pure m
     isCSR (Zicsr _) = True
     isCSR _ = False

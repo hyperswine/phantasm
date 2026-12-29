@@ -194,6 +194,8 @@ return address after nested calls. No hart argument cells, tagged
 integers, implicit widening, stack arguments, floats, ownership transfer
 or trap entry are admitted. In particular the top bit belongs to the
 caller. The private FP-RISC representation of I32 elsewhere is unchanged.
+The shape rule binds externs and exports. A routine private to the bridge
+file keeps the ordinary signature rules.
 
 FP-RISC selects this path with `--raw-word-v1 --lib` and explicit
 `--export` names in Builtin bare-metal mode. Plain `--raw` retains its
@@ -211,6 +213,7 @@ serve other clients. Pair the files using `--contract` in the bridge build.
 Standalone checking without the file validates only the local profile.
 The manifest describes shape, not provenance. Keep it with the assembly
 from the same build.
+A refusal names the contract line and the symbol that disagrees.
 
 Run [the bidirectional test](../test/word_abi.sol) against a sibling
 FP-RISC checkout built with this feature. Both QEMU virt images require a

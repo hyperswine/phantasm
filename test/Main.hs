@@ -107,13 +107,33 @@ main = do
     let source = unlines ["section text","extern fp : " ++ word ++ "@a0 -> " ++ word ++ "@a0",
                           "export peer : " ++ word ++ "@a0 -> " ++ word ++ "@a0","peer =",ret]
         valid = unlines [profile,"export fp 1","import peer 1"]
-        run text = compileWithContract abi (Just text) Assembly "word.ph" source
+        run text = compileWithContract abi (Just ("word.wordabi",text)) Assembly "word.ph" source
+        refused text needle = case run text of
+          Left e | isInfixOf needle e -> pure ()
+          other -> die ("contract " ++ show text ++ ": wanted " ++ show needle ++ ", got " ++ show other)
     either die (const (pure ())) (run valid)
-    forM_ [valid ++ "import peer 1",profile ++ "\nexport fp 2","bad\nexport fp 1",
-           profile ++ "\nimport fp 1", profile ++ "\nexport fp 1\nimport missing 1"] $ \badManifest ->
-      either (const (pure ())) (const (die "accepted incompatible word ABI")) (run badManifest)
-    forM_ ["u8@a0 -> u8@a0","none -> none","*u8@a0 -> *u8@a0"] $ \sig ->
-      either (const (pure ())) (const (die "accepted non-word signature")) (compile abi Assembly "word.ph" (routine sig [ret]))
+    -- A contract saved with CRLF line ends or blank lines is the same contract.
+    either die (const (pure ())) (run (concatMap (++ "\r\n\r\n") (lines valid)))
+    -- Each refusal names the contract line and the symbol, so a stale
+    -- file is not reported as one catch-all mismatch.
+    refused (valid ++ "import peer 1") "word.wordabi:4: `peer` is listed twice"
+    refused (profile ++ "\nexport fp 2\nimport peer 1") "word.wordabi:2: the compiler exports `fp` with 2 arguments, but the extern here takes 1"
+    refused "bad\nexport fp 1" "word.wordabi:1: the contract is for `bad`"
+    refused (profile ++ "\nimport fp 1") "word.wordabi:2: the compiler imports `fp`, but this file declares it extern"
+    refused (valid ++ "import missing 1") "word.wordabi:4: the compiler imports `missing`, but this file has no `export missing`"
+    refused (profile ++ "\nimport peer 1") "2: extern `fp` is not exported by the contract word.wordabi"
+    refused (valid ++ "export fp") "word.wordabi:4: expected `export NAME COUNT`"
+    refused "" "the word ABI contract is empty"
+    -- The word rule binds externs and exports only: a private helper in a
+    -- bridge keeps the ordinary signature rules.
+    forM_ ["u8@a0 -> u8@a0","none -> none","*u8@a0 -> *u8@a0"] $ \sig -> do
+      let crossing = unlines ["section text","export f : " ++ sig,"f =",ret]
+      either (const (pure ())) (const (die "accepted non-word signature")) (compile abi Assembly "word.ph" crossing)
+      either (const (pure ())) (const (die "accepted non-word extern")) (compile abi Assembly "word.ph" ("extern g : " ++ sig ++ "\n" ++ plain [ret]))
+    either die (const (pure ())) (compile abi Assembly "word.ph" (plain [ret]))
+  case compileWithContract LP64 (Just ("word.wordabi","lp64\n")) Assembly "word.ph" (plain [ret]) of
+    Left e | isInfixOf "--contract needs --abi" e -> pure ()
+    _ -> die "accepted a contract under a standard ABI"
   case compile FprRaw321 Assembly "test.ph" hello of
     Left e | isInfixOf "only supports" e -> pure ()
     _ -> die "raw profile accepted a narrow ABI"

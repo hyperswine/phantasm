@@ -212,7 +212,7 @@ profile compiler entry = case entry of (abi, sample) ->
   (found, s) = diagnostics 1 s;
   s = ensure (found == []) "{sample} is clean under {abi}" s;
   (offered, s) = query "completion" 0 0 s;
-  s = ensure (List.any (fn l -> l == "ld") (labels "label" offered) == (abi != "ilp32")) "ld is offered only on 64-bit profiles" s;
+  s = ensure (List.any (fn l -> l == "ld") (labels "label" offered) == (abi != "ilp32" and abi != "fpr-raw-rv32-v1")) "ld is offered only on 64-bit profiles" s;
   s = edit "section text\nf : none -> none\nf =\n\t💡\n" 2 s;
   (found, s) = diagnostics 2 s;
   place = (fn err end -> (intOf (at ["range", end, "line"] err), intOf (at ["range", end, "character"] err)));
@@ -275,6 +275,7 @@ case $src in *slow*) sleep 3 < /dev/null > /dev/null 2>&1; echo 'stale error' >&
       ProcessResult code cli _ = unwrap (Proc.runNow (ProcessSpec ["sh", "-c", "test -e \"$1\" && cd \"$(dirname \"$1\")\" && printf '%s/%s' \"$(pwd -P)\" \"$(basename \"$1\")\"", "sh", given] "" [] "" 0));
       _ = if code != 0 then error "no such file: {given}" else Unit;
       _ = exercise cli;
-      _ = List.map (profile cli) [("ilp32", "examples/hello32.ph"), ("fpr-raw-321", "test/interop/bridge.ph")];
+      _ = List.map (profile cli) [("ilp32", "examples/hello32.ph"), ("fpr-raw-321", "test/interop/bridge.ph"),
+        ("fpr-raw-rv32-v1", "test/word-v1/bridge32.ph"), ("fpr-raw-rv64-v1", "test/word-v1/bridge64.ph")];
       scheduling Unit)
   | _ -> (_ = IO.stderrText "usage: sol test/lsp.sol PHANTASM\n"; Script.exit 1).

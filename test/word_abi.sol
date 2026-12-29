@@ -24,7 +24,7 @@ fixture ph root bits abi top =
   _ = writeNow "{out}/bad.fpr" "profile builtin.\ntriple : Int -> Int .\ntriple x = x.\n";
   _ = reject env (flags + ["{out}/bad.fpr","{out}/bad.s"]) "raw word v1";
   wrongBits = if bits == "32" then "64" else "32";
-  _ = reject env (flags + ["{src}/word{wrongBits}.fpr","{out}/mixed.s"]) "type";
+  _ = reject env (flags + ["{src}/word{wrongBits}.fpr","{out}/mixed.s"]) "The signature of `combine` says";
   asm = readPath "{out}/word.s";
   _ = R.need (String.contains "call fpr_fn_peer" asm) "foreign call disappeared";
   _ = R.need (String.contains "call fpr_alloc" asm == False) "word library retained an allocator";
