@@ -195,7 +195,7 @@ Start with raw integer calls, then tagged values, record fields, UART, PLIC, vir
 - Preserve existing checks. Exercise nested macros, repeated labels, aliasing, typed operands, layout gaps, branch distance after expansion, stack balance and invalid MMIO access.
 - Keep [the handwritten UART fixture](../test/firmware/qos-virt-original.ph) independent of [the macro version](../examples/qos-virt.ph). Compare object and linked text and read-only data with compression and relaxation disabled. Run the linked firmware against the pinned QOS driver in QEMU. The expected serial output is exactly `Phantasm -> QOS` followed by a newline.
 - The prototype keeps caller-supplied temporaries. Automatic scratch allocation would require a separate liveness design. The acceptable duplication budget and RV32 ABI details remain open.
-- Retain 194 compiler checks, 11 Sol properties and the 880 memory and 169 join comparisons. Add entry and call preservation checks in Sol, compare entry and routine machine code and test the editor over LSP.
+- Retain 194 compiler checks, 11 Sol properties and the 880 memory comparisons, plus every ordered pair of the 13-fact join model. Add entry and call preservation checks in Sol, compare entry and routine machine code and test the editor over LSP.
 
 ### Verification on 29 December 2026
 

@@ -44,6 +44,8 @@ main = do
         , ("R_RISCV_CALL_PLT accept",loadArg "lw")
         , ("size=14",hello), ("R_RISCV_PCREL_LO12_I",hello), ("R_RISCV_CALL_PLT",hello)
         , ("jalr zero",plain [ret])
+        , ("addi t0, zero, -1",plain ["addi t0 <- zero, -1",ret])
+        , (".Lph_2_done",plain ["jal zero, .done",".done:",ret])
         , ("addi t2",withCall saved)
         , ("addi t0",withCall ["addi t0 <- zero, 2",call,"addi t0 <- zero, 1","addi a0 <- t0, 0"])
         , ("lw a0",routine "*u32@a0 -> u32@a0" ["lw a0 <- 4[a0]",ret])
@@ -94,7 +96,9 @@ main = do
         , ("out of range",plain (["beq zero, zero, .far"] ++ replicate 1023 "addi t0 <- zero, 1" ++ [".far:",ret]))
         , ("falls through",plain ["addi t0 <- zero, 1"])
         , ("unreachable",plain [ret, ret])
-        , ("unexpected",plain ["call foo",ret]) ]
+        , ("unexpected",plain ["call foo",ret])
+        , ("expected",plain ["addi t0 <- zero, - 1",ret])
+        , ("expected",plain ["jal zero, . done",".done:",ret]) ]
   forM_ good (uncurry (expect True))
   forM_ bad (uncurry (expect False))
   case compile FprRaw321 Assembly "test.ph" hello of
@@ -247,6 +251,8 @@ macroChecks = do
         , ("add a0, a0, a0",plus ++ routine "u64 -> u64" ["combine add a0 a0",ret])
         , ("_a_b:",buildName ++ plain ["place a b",ret])
         , ("local_top",def "spin : macro" "spin =" [".top:","jal zero, .top"] ++ plain ["spin"])
+        , ("m$1_num_1",def "spin : macro" "spin =" ["01:","beq zero, zero, 2f","jal zero, 1b","2:"]
+                        ++ plain ["spin",ret])
         , ("stack-adjustments=[-16,16]",def "frame : macro" "frame =" ["addi sp <- sp, -16","addi sp <- sp, 16"] ++ plain ["frame",ret])
         , ("beq a0, zero, .Lph_13_m$1_local_done",twoDone ".done"), ("args=[a0 .m$1_local_done]",twoDone ".done")
         , ("lw a0, 0(a0)",fieldWord)
@@ -295,7 +301,11 @@ macroChecks = do
         , ("instruction inside layout",tick ++ layout ["tick"])
         , ("outside layout",fields ++ plain ["member f u32 0",ret])
         , ("scalar type",fields ++ layout ["member f Pair 0"])
-        , ("unsigned 20-bit",def "hi : macro Val" "hi 'v =" ["lui t0 <- 'v"] ++ plain ["hi -1",ret]) ]
+        , ("unsigned 20-bit",def "hi : macro Val" "hi 'v =" ["lui t0 <- 'v"] ++ plain ["hi -1",ret])
+        , ("unused macro",def "bad : macro" "bad =" ["lbu a0 <- 0[a0]"]
+                        ++ routine "*u32 -> u32" ["lw a0 <- 0[a0]",ret])
+        , ("expecting name",def "spin : macro" "spin =" [". top:","jal zero, .top"] ++ plain ["spin"])
+        , ("duplicate macro label",def "bad : macro" "bad =" ["01:","1:",ret]) ]
   forM_ yes (uncurry (expect True))
   forM_ no (uncurry (expect False))
   expectFor ILP32 True "lw a0, 0(a0)" (get "Load" "lw a0 a0 0")
