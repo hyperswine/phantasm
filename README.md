@@ -30,6 +30,34 @@ stdout. Pass `-` as the filename to read standard input. All three commands chec
 nonzero status on invalid input. The example declares an external print
 routine and has no startup code. The execution test below supplies both.
 
+## Macros and explicit layouts
+
+A macro binds quoted parameters and expands ordinary instructions in the caller.
+Use physical registers explicitly. The checker verifies the expanded program.
+
+```text
+load_at : macro Load Reg Reg Val
+load_at 'op 'dst 'base 'off =
+  'op 'dst <- 'off['base]
+
+layout Pair =
+  field tag : u8 @0
+  pad 3
+  field count : u32 @4
+
+section text
+read_word : *u32 -> u32
+read_word =
+  load_at lw a0 a0 0
+  pseudo ret
+```
+
+Try `phantasm listing --abi lp64 examples/qos-virt.ph` to inspect register
+effects, byte counts, and definition and invocation lines. See the
+[macro intent](docs/2026-12-28-PHANTASM-MACROS-INTENT.md) for the operand
+kinds, local labels, nesting limits and layout rules. The editor still
+relies on CLI diagnostics for macro-specific checks.
+
 ## Reading a routine
 
 ```text

@@ -111,6 +111,11 @@ def exercise(compiler):
         s.edit(text, 3)
         assert s.diagnostics(4) == []
         assert "offset 7" in s.query("hover", row, col)["contents"]["value"]
+        # Keep the call site as the editor range and the template in the message.
+        s.edit(text.replace("uart_store sb lcr", "uart_store sb lsr"), 5)
+        err, = s.diagnostics(5)
+        assert "read-only" in err["message"] and "in uart_store" in err["message"]
+        assert err["range"]["start"]["line"] == next(i for i, line in enumerate(lines) if "uart_store sb lcr" in line)
         other = "untitled:another.ph"
         s.edit("section text\nf : none -> none\nf =\n\tpseudo call greet\n\tpseudo ret\n", 1, other, True)
         err, = s.diagnostics(1, other)

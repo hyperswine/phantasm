@@ -7,6 +7,22 @@ section rodata
 message : array 16 u8
 message = b"Phantasm -> QOS\n"
 
+# Both callbacks select the same console. Their caller-visible labels
+# are explicit Ident arguments. The offset is a signed byte displacement.
+select_uart : macro Reg Reg Ident
+select_uart 'addr 'base 'data =
+  pseudo mmio 'base <- &con0
+  beq 'addr, 'base, .'data
+
+route_offset : macro Instr Reg Reg Reg Val Ident
+route_offset 'branch 'addr 'base 'tmp 'off 'target =
+  addi 'tmp <- 'addr, 'off
+  'branch 'tmp, 'base, .'target
+
+uart_store : macro Store Ident Reg Reg
+uart_store 'op 'field 'base 'value =
+  mmio 'op Uart.'field['base] <- 'value
+
 section text
 extern console_write : *u8, u32 -> u32
 export greet : none -> u32
@@ -23,8 +39,7 @@ greet =
 # uint8_t rd(uintptr_t address)
 export uart_read : u64 -> u8
 uart_read =
-  pseudo mmio t0 <- &con0
-  beq a0, t0, .data
+  select_uart a0 t0 data
   addi t1 <- a0, -5
   bne t1, t0, .bad
   mmio lbu a0 <- Uart.lsr[t0]
@@ -38,19 +53,16 @@ uart_read =
 # void wr(uintptr_t address, uint8_t value)
 export uart_write : u64, u8 -> none
 uart_write =
-  pseudo mmio t0 <- &con0
-  beq a0, t0, .data
-  addi t1 <- a0, -1
-  beq t1, t0, .ier
-  addi t1 <- a0, -3
-  bne t1, t0, .bad
-  mmio sb Uart.lcr[t0] <- a1
+  select_uart a0 t0 data
+  route_offset beq a0 t0 t1 -1 ier
+  route_offset bne a0 t0 t1 -3 bad
+  uart_store sb lcr t0 a1
   jal zero, .done
 .data:
-  mmio sb Uart.data[t0] <- a1
+  uart_store sb data t0 a1
   jal zero, .done
 .ier:
-  mmio sb Uart.ier[t0] <- a1
+  uart_store sb ier t0 a1
 .done:
   fence iorw, iorw
   pseudo ret

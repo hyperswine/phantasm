@@ -2,11 +2,15 @@ module Phantasm (ABI(..), parseABI, View(..), compile) where
 
 import Phantasm.Check (check)
 import Phantasm.Emit (render, View(..))
-import Phantasm.Syntax (ABI(..), parseSource)
+import Phantasm.Syntax (ABI(..), collectSource)
+import Phantasm.Expand (expandMacros)
+import Phantasm.Surface (parseSource)
 
 compile :: ABI -> View -> FilePath -> String -> Either String String
 compile abi view path source = do
-  decls <- parseSource path source
+  surface <- parseSource path source
+  concrete <- expandMacros surface
+  decls <- collectSource concrete
   env <- check abi decls
   pure (render view env decls)
 

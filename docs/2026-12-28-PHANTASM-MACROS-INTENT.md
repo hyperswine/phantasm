@@ -1,14 +1,14 @@
-# Phantasm intent: direct-mapped macros, explicit layouts, no functions (28 December 2026)
+# Phantasm intent: direct-mapped macros, explicit layouts and register contracts (28 December 2026)
 
-Kind: draft intent. This records a design direction from the 27 and 28 December discussion, amended later on 28 December with the functional macro syntax. It is not a language specification and not an implementation. The spellings below are sketches.
+Updated 29 December 2026. This intent records the direction discussed on 27–28 December. M1–M3 below describe the implemented prototype. M4–M6 are proposals. Existing routine, extern, struct and registers declarations remain supported.
 
-It continues [Phantasm, typed RISC-V assembly: intent (22 December 2026)](https://github.com/hyperswine/phantasm/blob/0ac4507bc80e2387d575e820cb067e09419887e3/docs/2026-12-22-PHANTASM-INTENT.md). That document left macros out of the first prototype. Apart from this document, the Phantasm tree is unchanged since `0ac4507bc80e2387d575e820cb067e09419887e3`.
+This continues [the original Phantasm intent](2026-12-22-PHANTASM-INTENT.md), which left macros out of the first prototype.
 
 ## Goal
 
 Eventually rewrite almost everything in QOS in FP-RISC and Phantasm. Phantasm should support the FP-RISC Builtin ABI for an architecture such as RV32.
 
-Most of the C driver HAL and the value ABI could be written in an enhanced Phantasm that stays at a native level, with no overhead and a direct one-to-one mapping from each source instruction to one target instruction. The enhancement is macros and types. The language keeps pointer types and pointer values. It probably has no functions and no structs.
+Most of the C driver HAL and the value ABI could be written in an enhanced Phantasm that stays at a native level, with no overhead and a direct one-to-one mapping from each source instruction to one target instruction. The enhancement is macros and types. The language keeps pointer types and pointer values. Longer term, explicit entry labels and layouts could replace function and struct syntax.
 
 The result will be more verbose than C. It should also be more strongly typed, and harder to go wrong with.
 
@@ -25,100 +25,135 @@ A layout that a struct would have described is either written by hand, with expl
 
 ## What this direction changes
 
-Current Phantasm has routines, `extern` declarations, and `struct`. This direction probably drops functions and structs.
+Migrate routines and structs incrementally. Decide whether to retire their syntax only after all examples and firmware tests work with the replacements.
 
 Without functions, reusable code is a macro expansion, or a label with a declared register contract. A macro does not create a callable entry. FP-RISC, a trap vector, and the linker still need exported symbols. Those symbols stay visible: a label, the registers it expects, and the instructions that follow. The expansion listing shows them.
 
 Without structs, offsets and padding are written in the source, or produced by a macro and then shown in the listing. Current Phantasm already computes struct padding and shows it in the listing. This direction moves that information into the source, or into an expansion the listing prints, so the offsets are visible rather than inferred.
 
-## Macros
+## M1. Hygienic instruction macros
 
-A macro is a typed template over the syntax tree. Each parameter says whether it is a register, an identifier, an instruction, a type, or a compile-time value. Expansion substitutes those pieces. It emits only the instructions written in the body.
+The parser builds typed templates. Expansion resolves operands directly into ordinary instructions and fields. The existing checker verifies the resulting control flow before assembly or listing output. No argument is substituted into source text. The assembler never sees a macro invocation.
 
-The syntax is meant to look functional and to be easy to parse. A macro is a signature line, then an equation, the same shape as a Phantasm routine. The signature names the parameter kinds. The equation binds those parameters with a leading quote, and the body is indented under `=`.
+A definition starts at the left margin. The signature gives the argument kinds, the equation binds quoted names, and the body is indented. Empty lines and comments do not end a body. Definitions are file-wide and may refer to later definitions. A call supplies whitespace-separated arguments in signature order. Nested calls pass a parameter with its quote. Bare register names always denote physical registers.
 
 ```text
-mymacro : macro Reg Reg Reg
-mymacro 'r1 'r2 'r3 =
-  1: # means, dont count this, generate a random unique label
-    beq 'r1 100 '1f
-    add 'r1 'r2, r3
-    inc 'r1
-    j 1b
+count_until : macro Reg Reg Reg
+count_until 'counter 'limit 'step =
+  1:
+    beq 'counter, 'limit, 2f
+    add 'counter <- 'counter, 'step
+    jal zero, 1b
   2:
-    nop
 
-jumptonamemacro : macro Ident Ident
-jumptonamemacro 'name 'name2 =
-  j {{'name}_{'name2}}
+section text
+advance : u64, u64, u64 -> u64
+advance =
+  count_until a0 a1 a2
+  count_until a0 a1 a2
+  pseudo ret
 ```
 
-Inside a body, a quoted name is a parameter and a bare name is an ordinary register or symbol. In the first example, `'r1` and `'r2` are parameters, and `r3` is a real register. A use is an application, with no quotes on the arguments:
+This example illustrates expansion, not termination. A step that skips the limit may loop forever. Two expansions produce six real instructions before the return. The caller supplies every temporary and is responsible for operand aliasing. The verifier checks the actual register flow. It does not infer the algorithm's intent.
+
+The earlier sketch mixed operand orders. Use Phantasm's `<-` and commas throughout. A branch compares two registers. Load a constant into a register explicitly if needed. Use an accepted register such as `t3` instead of `r3`. Spell increment as `addi t0 <- t0, 1`, jump as `jal zero, .target` and return as `pseudo ret`. The verifier rejects `zero` as an arithmetic destination. The prototype does not provide `inc`, `j` or `nop` aliases.
+
+Numeric labels are private. Define each number at most once per macro. Unquoted `2f` must point ahead and `1b` must point back. Ordinary dotted labels in a macro are private too. A deterministic expansion number gives each invocation its own namespace, including repeated nested invocations. The compiler also gives every expanded PC-relative address pair its own relocation anchor.
+
+Pass an `Ident` explicitly to address a caller's local label. The dot is part of the label syntax, not the argument. Identifier composition inserts a literal underscore.
 
 ```text
-mymacro t0 t1 t2
+jump_to : macro Ident Ident
+jump_to 'left 'right =
+  jal zero, .{{'left}_{'right}}
 ```
 
-The body ends where the indentation returns to the left margin.
+For example, `jump_to a_b c` and `jump_to a b_c` both target `.a_b_c`. Multiple references are valid. Two definitions of that name in one routine are an error. The original pair `ab c` and `a bc` yields different names. Generated identifiers are limited to 256 characters.
 
-`1:` is a label local to the macro. It is not a label the caller can name, and each expansion gets its own copy, so two uses of the same macro cannot collide. The comment in the sketch says to generate a random unique label. A deterministic name, such as one built from the macro name and the expansion number, would keep the listing and the object file the same on every build. Which of those to use is still open.
+Recursive definitions, including indirect cycles, are rejected even when unused. Expansion allows at most 32 nested calls and 65,536 expanded body nodes per source file, including nested applications, labels and layout items. These limits bound compile-time work. The listing exposes the separate cost in emitted instructions.
 
-`'1f` refers to `1:` forward, and `1b` refers to `1:` backward, in the same way GNU assembler numeric labels do. In the sketch, the forward reference is quoted and the backward reference is not. Whether both references are quoted is still open. If each number is defined only once in the macro, forward and backward name the same label.
+## M2. Typed operands, effects and expansion listings
 
-`{{'name}_{'name2}}` builds a symbol from identifier parameters. That name is not renamed by hygiene, which is how a macro jumps to a label the caller chose. Concatenation can collide: `ab` with `c`, and `a` with `bc`, both produce `ab_c`. The checker should reject a generated name that already exists.
-
-The second definition in the sketch was written `jumptonamemacro 'name 'name2'=`. The quote before `=` is treated here as a typo.
-
-Hygiene renames the numeric local labels, and any declared fresh names, at each expansion. Registers are not renamed, because the caller chose them. If a fresh temporary is allowed, it must be a register the caller is not holding live, and the listing shows which register was chosen.
-
-An instruction parameter lets one macro cover a width without hiding the mnemonic. Written in the same signature-and-equation form:
+| Kind | Accepted argument |
+|---|---|
+| `Reg` | A physical register accepted by Phantasm |
+| `Ident` | An identifier for a symbol, field or caller-visible label |
+| `Val` | An integer literal, checked against each operand's range |
+| `Type` | A scalar field width or named layout in qualified field access |
+| `Instr` | Load, store, binary, immediate or conditional branch mnemonic compatible with the operand form |
+| `Load`, `Store`, `Binary` | A mnemonic from the corresponding instruction family |
 
 ```text
-load_at : macro Instr Reg Reg Val
+load_at : macro Load Reg Reg Val
 load_at 'op 'dst 'base 'off =
   'op 'dst <- 'off['base]
+
+section text
+read_word : *u32 -> u32
+read_word =
+  load_at lw a0 a0 0
+  pseudo ret
 ```
 
-The instruction spelling in that sketch still uses Phantasm's `<-`. The two examples above use the classic operand order. Which operand order a macro body uses is still open.
+An `Instr` parameter also works here. `Load` states the constraint directly. A store mnemonic is rejected in either form. The operation determines the value written to the destination. The checker verifies pointer, width, alignment, permissions, availability, later uses and return contract under the selected ABI. Nothing chooses a different instruction to make the types fit.
 
-The checker rejects an `op` that is not a load, or whose width does not match `dst` and the pointer type. The instruction in the expansion is the instruction the caller named.
+Run `phantasm listing --abi lp64 examples/qos-virt.ph`. Each routine lists its expansions with the invocation line, deterministic number, registers read and written, memory operations, stack adjustments, byte size and real instruction count. Each instruction carries the call chain and definition line. Effects describe all syntactic paths. A register may be read after the macro writes it. A call includes the ABI clobbers. Stack adjustments are in source order. The existing verifier proves balance at joins and returns. Nested summaries include their children, so only sum outermost sizes.
 
-A type parameter is how a macro can generate a layout, or apply the same instruction sequence to a named pointer type, without the macro choosing a width on its own.
+The assembler receives the same concrete operations as handwritten source. Pseudos remain explicit. A macro adds no hidden call, spill, fence, register allocation or width change. Repeated expansion still costs code space.
 
-Two rules keep expansion direct-mapped:
+## M3. Explicit layouts
 
-- A macro cannot insert a spill, fence, call, or width change that its body does not show.
-- The listing prints each expansion, with the macro name and the instructions it produced, so the emitted code is still readable as assembly.
-
-Expansion duplicates the instructions at each use. That is acceptable for short MMIO sequences. It is costly for the loader, virtio, and the runtime, which is part of why those pieces stay verbose.
-
-## Layouts
-
-A layout is a set of named offsets and explicit padding. It can be written by hand, or generated by a macro:
+A strict layout can mix handwritten members and macro expansions. The layout declaration provides the name and the scope for the members.
 
 ```text
-counts_layout : macro
-counts_layout =
-  field last  : u8  @0
+counter_fields : macro Type
+counter_fields 'word =
+  field last : u8 @0
   pad 3
-  field calls : u32 @4
-  field irqs  : u16 @8
+  field calls : 'word @4
+  field irqs : u16 @8
   pad 2
+
+layout Counts =
+  counter_fields u32
+
+section text
+read_calls : *Counts -> u32
+read_calls =
+  lw a0 <- Counts.calls[a0]
+  pseudo ret
 ```
 
-This layout form applies the same signature-and-equation shape. It was not part of the syntax sketch, so the field lines themselves are still a sketch.
+This layout occupies 12 bytes with alignment 4. Each offset must equal the cursor left by the preceding member. A positive `pad` advances that cursor. Field alignment, uniqueness, native width and final stride are checked. There is no implicit gap or tail padding. The listing identifies every field and padding range. A field macro cannot emit instructions in a layout or members in a routine.
 
-Either way, `sb Counts.last[a0] <- a1` stays a named field access on a pointer. The padding is part of the definition, not a silent insertion by the checker.
+Keep `struct` for existing inferred layouts and `registers` for sparse MMIO maps with access permissions. Code using `*T`, `*mut T`, and named instructions such as `sb Counts.last[a0] <- a1` continues to work.
 
 The value ABI fits this shape. Tagged integers, cell headers, and the compact versus legacy layout are loads, masks, shifts, and named offsets. The runtime around that ABI is not only layout. Allocation, the actor scheduler, and the context switch use calls, saved registers, and, on hosted RISC-V, `s11` for fuel. Those can be written with macros and labels, and they stay the verbose part.
 
-## Entries without functions
+## M4. Entry contracts (proposed)
 
 A label plus a declared register contract can stand in for a function. A macro may generate that label and its body. The exported symbol and the contract remain in the source or in the listing.
 
 This matters at the boundaries. FP-RISC calls into the HAL. Trap entry and `mret` are entries. The current QOS UART test calls back into checked register routines. Dropping functions does not drop those symbols.
 
-## Builtin ABI
+One possible spelling retains explicit boundary information. This syntax is illustrative and does not parse yet.
+
+```text
+extern console_write : entry (a0 : *u8, a1 : u32) -> (a0 : u32)
+export uart_read : entry (a0 : u64) -> (a0 : u8)
+uart_read:
+  pseudo mmio t0 <- &con0
+  mmio lbu a0 <- Uart.data[t0]
+  pseudo ret
+```
+
+Lower entries to the existing routine representation first. Preserve checks for saved registers, stack restoration, control-flow boundaries, calls, trap entry and return. A macro does not create a callable symbol in M1–M3.
+
+## M5. Editor and reporting (proposed)
+
+Extend the editor index with macro signatures, kind-aware completion, navigation, parameter highlighting, expansion preview and diagnostics at both call and definition. Add aggregate code-size reporting by macro, distinguishing inclusive from exclusive counts. Consider optional declarations limiting writes once effect reports have been exercised on drivers.
+
+## M6. Builtin ABI (proposed)
 
 Supporting the FP-RISC Builtin ABI, including on RV32, is part of the eventual rewrite and is not solved by macros alone.
 
@@ -128,18 +163,32 @@ An enhanced Phantasm that replaces those pieces would still need a versioned raw
 
 Phantasm is RISC-V only. The Portable host on AArch64 and x86-64 is outside this draft.
 
-## Open questions
+Start with raw integer calls, then tagged values, record fields, UART, PLIC, virtio and context switches. Check both directions against the same ABI revision before porting the QOS Native HAL. Removing the RV32 compiler guard alone would provide no interoperability guarantee.
 
-- Whether functions and structs are removed, or only avoided. The discussion said "probably".
-- Whether a macro may introduce a fresh temporary register, or must always receive one from the caller.
-- Whether a numeric local label is given a random unique name, as the syntax comment says, or a deterministic unique name.
-- Whether forward and backward references to those labels are both quoted.
-- Whether macro bodies use classic operand order, as in the syntax sketch, or Phantasm's `<-`.
-- How a macro declares the registers it writes. The earlier sketch used `uses`, and the new syntax does not show it.
-- The syntax for layouts and label contracts. The layout form above only borrows the new signature-and-equation shape.
-- How an exported entry declares its register contract once routines are gone.
-- How much duplication from macro expansion is acceptable in the loader, virtio, and the runtime.
-- The RV32 Builtin ABI profile, and the compiler change that would allow raw exports on RV32.
+## Acceptance and remaining decisions
+
+- Preserve existing checks. Exercise nested macros, repeated labels, aliasing, typed operands, layout gaps, branch distance after expansion, stack balance and invalid MMIO access.
+- Keep [the handwritten UART fixture](../test/firmware/qos-virt-original.ph) independent of [the macro version](../examples/qos-virt.ph). Compare object and linked text and read-only data with compression and relaxation disabled. Run the linked firmware against the pinned QOS driver in QEMU. The expected serial output is exactly `Phantasm -> QOS` followed by a newline.
+- The prototype keeps caller-supplied temporaries. Automatic scratch allocation would require a separate liveness design. Whether to retire routines and structs, how to express entry contracts, the acceptable duplication budget and RV32 ABI details remain open.
+
+### Verification on 29 December 2026
+
+The baseline used Phantasm `272e2a2` before changing the parser or example.
+With GNU binutils 2.43.1, RV64I LP64 and relaxation disabled, the macro
+version and that baseline matched byte for byte.
+
+| Stage | Text | Read-only data |
+|---|---:|---:|
+| UART object | 140 bytes | 16 bytes |
+| Linked firmware with QOS `ab517015af76` | 1,056 bytes | 64 bytes |
+
+QEMU 11.2.0 emitted exactly the expected 16 bytes. The test covers the
+console driver fixture. It does not boot the full QOS kernel. To repeat
+the comparison, run `python3 test/firmware.py "$(cabal list-bin exe:phantasm)" /path/to/pinned/qos`.
+Without the QOS argument the test still compares both UART objects.
+The RV32 and RV64 matrix also assembles and links repeated nested labels
+and PC-relative address pairs. The compiler suite adds 51 macro and layout
+checks to the original 126 cases.
 
 ## References
 

@@ -21,15 +21,26 @@ data Env = Env { profile :: ABI, csr :: Bool, plans :: Plans, symbols :: M.Map N
 plan :: ABI -> Line -> Bool -> [Field] -> Result Plan
 plan abi l io fs = do
   (size,align,table) <- foldM add (0,1,M.empty) fs
+  let explicit = case fs of { Field{}:_ -> False; _ -> True }
+  when (M.null table) (bad l "layout needs at least one field")
+  when (explicit && size `mod` align /= 0) (bad l "layout requires explicit tail padding")
   pure (Plan io (roundUp size align) align table)
   where
     roundUp n a = n + (-n) `mod` a
-    add (end,a,m) (Field n w off perm) = do
-      when (M.member n m) (bad l ("duplicate field " ++ n))
-      checkWidth abi l w
+    add (end,a,m) (Pad at k) = do
+      when (k <= 0 || end > 2147483647 - k) (bad at "invalid padding")
+      pure (end+k,a,m)
+    add state@(end,_,_) (Placed at n w pos) = do
+      when (pos /= end) (bad at "layout gap or overlap: use explicit pad")
+      when (pos > 2147483647 - width w) (bad at "layout too large")
+      place at state n w (Just pos) RWField
+    add state (Field n w off perm) = place l state n w off perm
+    place at (end,a,m) n w off perm = do
+      when (M.member n m) (bad at ("duplicate field " ++ n))
+      checkWidth abi at w
       let k = width w
           pos = fromMaybe (roundUp end k) off
-      when (pos < end || pos `mod` k /= 0) (bad l ("overlapping or misaligned field " ++ n))
+      when (pos < end || pos `mod` k /= 0) (bad at ("overlapping or misaligned field " ++ n))
       pure (pos+k,max a k,M.insert n (Info pos w perm) m)
 
 dimensions :: Plans -> Shape -> (Int, Int)

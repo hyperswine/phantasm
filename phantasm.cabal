@@ -11,7 +11,7 @@ homepage: https://github.com/hyperswine/phantasm
 description: Standalone Haskell verifier and GNU assembly emitter for typed RISC-V firmware.
 build-type: Simple
 extra-source-files: README.md, docs/*.md, examples/*.ph, test/rv64/*.s, test/*.py, test/interop/*.fpr, test/interop/*.ph,
-                    test/firmware/*.s, test/firmware/*.ld, test/firmware/*.c,
+                    test/firmware/*.s, test/firmware/*.ph, test/firmware/*.ld, test/firmware/*.c,
                     editors/vscode/*.js, editors/vscode/*.json,
                     editors/vscode/LICENSE, editors/vscode/.vscodeignore
 
@@ -24,7 +24,7 @@ library
   import: settings
   hs-source-dirs: src
   exposed-modules: Phantasm
-  other-modules: Phantasm.Syntax, Phantasm.Layout, Phantasm.Check, Phantasm.Emit
+  other-modules: Phantasm.Syntax, Phantasm.Surface, Phantasm.Expand, Phantasm.Effects, Phantasm.Layout, Phantasm.Check, Phantasm.Emit
 
 executable phantasm
   import: settings

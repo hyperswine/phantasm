@@ -1,4 +1,4 @@
-module Phantasm.Check (check) where
+module Phantasm.Check (check, loadWidths, storeWidth) where
 
 import Control.Monad (foldM, forM_, unless, when)
 import qualified Data.Map.Strict as M
@@ -127,7 +127,7 @@ step env kind (Sig _ result) l op s = case op of
     integer a >> arithmetic d narrow
   Binary k d a b -> integer a >> integer b >> arithmetic d (k `elem` [Addw,Subw,Sllw,Srlw,Sraw])
   Lui d v -> do
-    when (v >= 2^(20::Int)) (err "lui requires an unsigned 20-bit field")
+    when (v < 0 || v >= 2^(20::Int)) (err "lui requires an unsigned 20-bit field")
     put d word
   Address dst n -> case M.lookup n table of
     Just (DataPtr t) -> put dst (Value t)

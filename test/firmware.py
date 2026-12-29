@@ -50,6 +50,42 @@ def instruction_matrix(ph, bits):
     print(f"RV{bits}I: {len(actual)} arithmetic, branch and return opcodes matched disassembly")
 
 
+def macro_matrix(ph, bits):
+    """Repeated expansions must assemble with private labels and HI/LO pairs."""
+    abi = "ilp32" if bits == 32 else "lp64"
+    out = ROOT / "build" / f"matrix{bits}"
+    src = out / "macros.ph"
+    src.write_text("""section rodata
+byte : u8
+byte = 1
+spin : macro Reg
+spin 'r =
+  pseudo lla 'r <- &byte
+  1:
+    beq zero, zero, 2f
+    jal zero, 1b
+  2:
+twice : macro Reg
+twice 'r =
+  spin 'r
+  spin 'r
+section text
+export probe : none -> none
+probe =
+  twice t0
+  pseudo ret
+""")
+    asm, obj = out/"macros.s", out/"macros.o"
+    data = run(ph, "emit", "--abi", abi, src)
+    assert data == run(ph, "emit", "--abi", abi, src)
+    asm.write_bytes(data)
+    run(GNU+"as", f"-march=rv{bits}i", "-mabi="+abi, "-mno-relax", asm, "-o", obj)
+    assert len(section(obj, ".text")) == 36
+    run(GNU+"ld", "-m", f"elf{bits}lriscv", "--no-relax", "-e", "probe",
+        "-Ttext=0x10000", obj, "-o", out/"macros.elf")
+    print(f"RV{bits}I: deterministic nested labels and paired relocations linked")
+
+
 def link_and_run(ph, example, boot, arch, expected, objects=()):
     bits = arch[2:4]
     abi = "ilp32" if bits == "32" else "lp64"
@@ -70,6 +106,28 @@ def link_and_run(ph, example, boot, arch, expected, objects=()):
                  "-display", "none", "-serial", "stdio", "-monitor", "none", "-kernel", elf)
     assert actual == expected, actual
     return dump
+
+
+def section(path, name):
+    target = path.with_name(path.name + name + ".bin")
+    run(GNU+"objcopy", "-O", "binary", "-j", name, path, target)
+    return target.read_bytes()
+
+
+def compare_uart(ph):
+    """Keep the handwritten callbacks as an independent expansion oracle."""
+    out = ROOT / "build/qos-virt"
+    out.mkdir(exist_ok=True, parents=True)
+    for tag, src in [("original", HERE/"qos-virt-original.ph"),
+                     ("macros", ROOT/"examples/qos-virt.ph")]:
+        assembly = out / (tag + ".s")
+        assembly.write_bytes(run(ph, "emit", "--abi", "lp64", src))
+        run(GNU+"as", "-march=rv64i", "-mabi=lp64", "-mno-relax",
+            assembly, "-o", out/(tag+".o"))
+    for name in [".text", ".rodata"]:
+        original = section(out/"original.o", name)
+        assert original and original == section(out/"macros.o", name), name
+    print("UART object .text and .rodata match the handwritten fixture")
 
 
 def qos_console(ph, qos):
@@ -93,6 +151,14 @@ def qos_console(ph, qos):
             "-DCON0="+hex(base), "-c", src, "-o", obj)
         objs.append(obj)
     dump = link_and_run(ph, "qos-virt", HERE/"qos.s", "rv64i", b"Phantasm -> QOS\n", objs)
+    # Compare after relocation too. Identical unlinked bytes alone would
+    # miss a reference to the wrong symbol.
+    run(GNU+"ld", "-m", "elf64lriscv", "--no-relax", "-T", HERE/"virt.ld",
+        out/"boot.o", out/"original.o", *objs, "-o", out/"original.elf")
+    for name in [".text", ".rodata"]:
+        original = section(out/"original.elf", name)
+        assert original and original == section(out/"virt.elf", name), name
+    print("UART linked .text and .rodata match the handwritten fixture")
     for func in ["uart_read", "uart_write", "greet", "u_open", "u_write", "console_write"]:
         assert f"<{func}>:" in dump
     print(f"QOS {revision[:12]} virt: driver and Phantasm callbacks, exact 16-byte UART output")
@@ -105,11 +171,13 @@ if __name__ == "__main__":
     versions()
     for bits in (32, 64):
         instruction_matrix(ph, bits)
+        macro_matrix(ph, bits)
     dump = link_and_run(ph, "hello32", ROOT/"test/rv64/boot.s", "rv32i", EXPECTED)
     assert re.search(r"sw\s+ra,4\(sp\)", dump)
     print("RV32I: ILP32 call, stack and exact hello output")
     dump = link_and_run(ph, "virt-trap", HERE/"traps.s", "rv64i_zicsr", b"!")
     assert "mret" in dump and "csrrci" in dump and "csrrs" in dump
     print("RV64I: ECALL, hart 0 software IRQ, register and MIE restoration, padded struct counters")
+    compare_uart(ph)
     if len(sys.argv) == 3:
         qos_console(ph, Path(sys.argv[2]).resolve())

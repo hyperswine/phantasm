@@ -4,12 +4,22 @@ import Control.Monad (unless, void, when)
 import Data.Char (toLower, digitToInt, isAscii, isAlphaNum, isLetter, ord)
 import Data.Functor (($>))
 import Text.Parsec hiding (Line)
-import Text.Parsec.Pos (newPos)
 import Text.Parsec.String (Parser)
 
 type Name = String
 type Reg = String
-type Line = Int
+
+-- Keep the invocation chain on each expanded instruction, including
+-- labels. A definition line alone is not a unique relocation anchor.
+data Frame = Frame Name Int Int [String] deriving (Eq,Show)
+data Line = Source Int [Frame] deriving Eq
+
+instance Show Line where
+  show (Source n []) = show n
+  show (Source n fs) = concat [show site ++ ": in " ++ macro ++ "#" ++ show k ++ " -> line " | Frame macro site k _ <- fs] ++ show n
+
+anchorId :: Line -> String
+anchorId (Source n fs) = show n ++ concat ["_" ++ show i | Frame _ _ i _ <- fs]
 data ABI = LP64 | ILP32 | FprRaw321 deriving (Eq, Show)
 data Width = U8 | U16 | U32 | U64 deriving (Eq, Ord, Show)
 data Shape = Cell Width | Record Name deriving (Eq, Show)
@@ -19,7 +29,8 @@ data Sig = Sig [Ty] (Maybe Ty) deriving (Eq,Show)
 data Section = RO | RW | BSS deriving (Eq, Show, Ord)
 data Init = Bytes [Int] | Scalar Integer | Reserve deriving Show
 data Access = ROField | WOField | RWField deriving (Eq,Show)
-data Field = Field Name Width (Maybe Int) Access deriving Show
+data Field = Field Name Width (Maybe Int) Access
+           | Placed Line Name Width Int | Pad Line Int deriving Show
 data Kind = Local | Export | Trap deriving (Eq,Show)
 data Decl = Object Line Section Name Int Shape Init
           | Layout Line Bool Name [Field]
@@ -99,13 +110,6 @@ number = lexeme (hex <|> (read <$> many1 digit))
           ds <- many1 hexDigit
           pure (foldl (\n c -> 16 * n + toInteger (digitToInt c)) 0 ds)
 
-immediate :: Parser Int
-immediate = do
-  sign <- option id (char '-' $> negate)
-  n <- sign <$> number
-  when (n < -2048 || n > 2047) (fail "expected a signed 12-bit immediate (-2048..2047)")
-  pure (fromInteger n)
-
 scalar :: Parser Width
 scalar = choice [keyword "u8" $> U8, keyword "u16" $> U16, keyword "u32" $> U32, keyword "u64" $> U64]
 
@@ -153,7 +157,7 @@ statement = choice
   , keyword "extern" *> (External <$> name <* symbol ":" <*> signature)
   , keyword "export" *> (Function Export <$> name <* symbol ":" <*> signature)
   , try (lookAhead (name *> oneOf ":=")) *> declaration
-  , Instruction <$> instruction ]
+  ]
   where
     layout io = Registers io <$> name <* symbol "="
       <*> between (symbol "{") (symbol "}") (field io `sepBy1` symbol ",")
@@ -182,51 +186,9 @@ mnemonic = map toLower . show
 opcode :: (Bounded a, Enum a, Show a) => Parser a
 opcode = choice [keyword (mnemonic k) $> k | k <- [minBound..maxBound]]
 
-instruction :: Parser Op
-instruction = choice
-  [ Label <$> local <* symbol ":"
-  , Immediate <$> opcode <*> dest <*> reg <* comma <*> immediate
-  , Binary <$> opcode <*> dest <*> reg <* comma <*> reg
-  , keyword "lui" *> (Lui <$> dest <*> number)
-  , keyword "mmio" *> access MMIO
-  , access Memory
-  , keyword "fence" *> keyword "iorw" *> comma *> keyword "iorw" $> Fence
-  , Branch <$> opcode <*> reg <* comma <*> reg <* comma <*> local
-  , keyword "jal" *> keyword "zero" *> comma *> (Jump <$> local)
-  , keyword "csrr" *> (ReadCSR <$> dest <*> choice [keyword n $> n | n <- ["mcause","mepc","mtval"]])
-  , keyword "csrw" *> keyword "mepc" *> symbol "<-" *> (WritePC <$> reg)
-  , keyword "mret" $> Mret
-  , keyword "pseudo" *> choice
-      [ keyword "lla" *> (Address <$> dest <* symbol "&" <*> name)
-      , keyword "mmio" *> (DeviceBase <$> dest <* symbol "&" <*> name)
-      , keyword "irq_save" *> (Mask <$> reg)
-      , keyword "irq_restore" *> (Restore <$> reg)
-      , keyword "call" *> (Call <$> name), keyword "ret" $> Ret ] ]
+collectSource :: [(Line,Statement)] -> Either String [Decl]
+collectSource = collect Nothing
   where
-    local = char '.' *> name
-    comma = symbol ","
-    dest = reg <* symbol "<-"
-    offset = (At <$> immediate) <|> (Member <$> name <* symbol "." <*> name)
-    base = between (symbol "[") (symbol "]") reg
-    access spaceKind = (ReadMem spaceKind <$> opcode <*> dest <*> offset <*> base)
-                   <|> (WriteMem spaceKind <$> opcode <*> offset <*> base <* symbol "<-" <*> reg)
-
-parseSource :: FilePath -> String -> Either String [Decl]
-parseSource file input = do
-  statements <- mapM oneLine (zip [1..] (lines input))
-  collect Nothing (concat statements)
-  where
-    oneLine (i,s) = case parse (lineParser i) file s of
-      Left e -> Left (show i ++ ":" ++ show (sourceColumn (errorPos e)) ++ ": " ++ unwords (drop 1 (lines (show e))))
-      Right x -> Right x
-    lineParser i = do
-      setPosition (newPos file i 1)
-      horizontal
-      x <- option [] ((\a -> [(i,a)]) <$> statement)
-      optional (char '#' *> many (noneOf "\r"))
-      optional (char '\r')
-      eof
-      pure x
     bad i msg = Left (show i ++ ": " ++ msg)
     collect _ [] = Right []
     collect _ ((_,Section sec):xs) = collect (Just sec) xs

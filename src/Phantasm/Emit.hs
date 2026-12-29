@@ -1,6 +1,7 @@
 module Phantasm.Emit (render, View(..)) where
 
 import Phantasm.Layout
+import Phantasm.Effects (summaries)
 import Data.List (intercalate, mapAccumL)
 import qualified Data.Map.Strict as M
 import Text.Printf (printf)
@@ -25,8 +26,14 @@ render view env decls = unlines (header ++ concat groups)
     emit offsets (Zicsr _) = (offsets,[])
     emit offsets (Layout _ io typ fs) =
       let t = ps M.! typ
-          heading = printf "%s %s size=%d align=%d" (if io then "registers" else "struct" :: String)
+          tag = case fs of
+            Field{}:_ -> if io then "registers" else "struct"
+            _ -> "layout"
+          heading = printf "%s %s size=%d align=%d" (tag :: String)
                         typ (bytes t) (alignment t)
+          item end (Pad l k) = (end+k,"  pad " ++ show k ++ " at +" ++ show end ++ " line " ++ show l)
+          item _ (Placed l n w pos) =
+            (pos + width w, "  " ++ typ ++ "." ++ n ++ " +" ++ show pos ++ " " ++ show w ++ " line " ++ show l)
           item end (Field n w _ perm) =
             let pos = position (fields t M.! n)
             in (pos + width w,printf "  %s.%s +%d %s padding=%d%s" typ n pos (show w)
@@ -59,11 +66,11 @@ render view env decls = unlines (header ++ concat groups)
           heading' = [printf ".text+0x%x %s:" start n]
           rows = concat (zipWith (emitOp l) pcs body)
           footer = [".size " ++ n ++ ", .-" ++ n]
-      in (M.insert ".text" (last pcs) offsets, choose heading heading' ++ rows ++ choose footer [])
+      in (M.insert ".text" (last pcs) offsets, choose heading (heading' ++ summaries env body) ++ rows ++ choose footer [])
     emitOp routine pc (line,op) =
       let local label = ".Lph_" ++ show routine ++ "_" ++ label
           at :: Int -> String -> String
-          at delta text = printf "  %04x  line %-4d %s" (pc + delta) line text
+          at delta text = printf "  %04x  line %-4s %s" (pc + delta) (show line) text
           ins text = choose ["  " ++ text] [at 0 text]
           offset (At n) = n
           offset (Member typ f) = position (fields (ps M.! typ) M.! f)
@@ -71,7 +78,9 @@ render view env decls = unlines (header ++ concat groups)
           pair a b = choose ["  " ++ a,"  " ++ b] [at 0 a,at 4 b]
           triple k a b c = ins (k ++ " " ++ a ++ ", " ++ b ++ ", " ++ c)
       in case op of
-        Label label -> [local label ++ ":"]
+        Label label -> [local label ++ ":" ++ case (view,line) of
+          (Listing,Source _ (_:_)) -> "  # " ++ show line
+          _ -> ""]
         Immediate k d r v -> triple (mnemonic k) d r (show v)
         Binary k d a b -> triple (mnemonic k) d a b
         Lui d v -> ins ("lui " ++ d ++ ", " ++ show v)
@@ -92,7 +101,7 @@ render view env decls = unlines (header ++ concat groups)
         Mret -> ins "mret"
         Jump label -> ins ("jal zero, " ++ local label)
         Address r symbolName ->
-          let anchor = ".Lhi_" ++ show line
+          let anchor = ".Lhi_" ++ anchorId line
               hi = "auipc " ++ r ++ ", %pcrel_hi(" ++ symbolName ++ ")"
               lo = "addi " ++ r ++ ", " ++ r ++ ", %pcrel_lo(" ++ anchor ++ ")"
           in (anchor ++ ":") : choose ["  " ++ hi, "  " ++ lo]

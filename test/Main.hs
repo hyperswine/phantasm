@@ -1,6 +1,6 @@
 module Main (main) where
 
-import Control.Monad (forM_)
+import Control.Monad (forM_, unless)
 import Data.List (isInfixOf)
 import Phantasm
 import System.Exit (die)
@@ -28,6 +28,7 @@ expectFor abi success fragment src = case compile abi Listing "test.ph" src of
 
 main :: IO ()
 main = do
+  macroChecks
   firmwareChecks
   hello <- readFile "examples/hello.ph"
   let ret = "pseudo ret"
@@ -193,3 +194,83 @@ firmwareChecks = do
   forM_ good $ \(abi,fragment,src) -> expectFor abi True fragment src
   forM_ bad $ \(abi,fragment,src) -> expectFor abi False fragment src
   putStrLn (show (length good) ++ " firmware controls and " ++ show (length bad) ++ " expected rejections passed")
+
+-- Intent: expansion must have the same proof obligations and byte costs as
+-- handwritten code, while private labels and relocation anchors never alias.
+macroChecks :: IO ()
+macroChecks = do
+  let ret = "pseudo ret"
+      def sig eq body = unlines ([sig,eq] ++ map ("  " ++) body)
+      load k = def ("fetch : macro " ++ k ++ " Reg Reg Val") "fetch 'op 'd 'p 'off ="
+                 ["'op 'd <- 'off['p]"]
+      get k args = load k ++ routine "*u32 -> u32" ["fetch " ++ args,ret]
+      loop = def "loop : macro Reg" "loop 'n ="
+               ["1:","beq 'n, zero, 2f","addi 'n <- 'n, -1","jal zero, 1b","2:"]
+      nested = loop ++ def "twice : macro Reg" "twice 'n =" ["loop 'n","loop 'n"]
+               ++ routine "u64 -> u64" ["twice a0",ret]
+      layout rows = unlines ("layout Pair =":map ("  " ++) rows)
+      fields = def "member : macro Ident Type Val" "member 'n 't 'o =" ["field 'n : 't @'o"]
+      pair = fields ++ layout ["member tag u8 0","pad 3","member count u32 4","field end : u16 @8","pad 2"]
+      named = def "read_field : macro Type Ident" "read_field 't 'f =" ["lw a0 <- 't.'f[a0]"]
+      accessPair = pair ++ named ++ routine "*Pair -> u32" ["read_field Pair count",ret]
+      bytes = def "ptr : macro Reg Ident" "ptr 'dst 'sym =" ["pseudo lla 'dst <- &'sym"]
+              ++ unlines ["section rodata","msg : u8","msg = 1"] ++ plain ["ptr t0 msg","ptr t1 msg",ret]
+      buildName = def "place : macro Ident Ident" "place 'x 'y =" [".{{'x}_{'y}}:"]
+      plus = def "combine : macro Binary Reg Reg" "combine 'f 'a 'b =" ["'f 'a <- 'a, 'b"]
+      tick = def "tick : macro" "tick =" ["addi t0 <- zero, 1"]
+      deep n = "m" ++ show (n :: Int)
+      tree fan n = concat [def (deep i ++ " : macro") (deep i ++ " =")
+                       (if i == n then ["addi t0 <- zero, 0"] else replicate fan (deep (i+1))) | i <- [0..n]]
+                   ++ plain ["m0",ret]
+      yes =
+        [ ("macro twice#1",nested), ("m$2_num_2",nested), ("m$3_num_2",nested)
+        , ("bytes=24 instructions=6",nested), ("in twice#1 -> line 10: in loop#2",nested)
+        , ("reads=a0 writes=a0 memory=Memory:lw:read4",get "Instr" "lw a0 a0 0")
+        , ("lw a0, 4(a0)",accessPair), ("layout Pair size=12 align=4",accessPair)
+        , ("pad 2 at +10",accessPair), ("in member#",accessPair)
+        , ("add a0, a0, a0",plus ++ routine "u64 -> u64" ["combine add a0 a0",ret])
+        , ("_a_b:",buildName ++ plain ["place a b",ret])
+        , ("local_top",def "spin : macro" "spin =" [".top:","jal zero, .top"] ++ plain ["spin"])
+        , ("stack-adjustments=[-16,16]",def "frame : macro" "frame =" ["addi sp <- sp, -16","addi sp <- sp, 16"] ++ plain ["frame",ret])
+        , (".Lhi_3_2",bytes) ]
+      no =
+        [ ("recursive macro",def "a : macro" "a =" ["b"] ++ def "b : macro" "b =" ["a"] ++ plain [ret])
+        , ("limit exceeded",tree 1 32), ("expansion limit",tree 2 16)
+        , ("duplicate macro",tick ++ tick ++ plain [ret])
+        , ("duplicate macro parameter",def "m : macro Reg Reg" "m 'x 'x =" [ret])
+        , ("unknown parameter",def "m : macro" "m =" ["addi 'x <- zero, 0"])
+        , ("wrong kind",def "m : macro Val" "m 'x =" ["addi 'x <- zero, 0"])
+        , ("argument of fetch",get "Load" "lw a0 a0")
+        , ("too many arguments",get "Load" "lw a0 a0 0 t0")
+        , ("unknown or reserved register",get "Load" "lw r3 a0 0")
+        , ("LoadArg",get "Load" "sw a0 a0 0")
+        , ("wrong instruction class",get "Instr" "sw a0 a0 0")
+        , ("BinaryArg",plus ++ plain ["combine sb a0 a0",ret])
+        , ("12-bit",get "Load" "lw a0 a0 2048")
+        , ("misaligned",get "Load" "lw a0 a0 1")
+        , ("pointer to U8",get "Load" "lbu a0 a0 0")
+        , ("duplicate label",buildName ++ plain ["place a_b c","place a b_c",ret])
+        , ("unresolved numeric",def "bad : macro" "bad =" ["1:","jal zero, 1f"])
+        , ("duplicate macro label",def "bad : macro" "bad =" ["1:","1:",ret])
+        , ("unknown macro label",def "bad : macro" "bad =" ["jal zero, .caller"])
+        , ("out of range",tick ++ plain (["beq zero, zero, .out"] ++ replicate 1024 "tick" ++ [".out:",ret]))
+        , ("unbalanced",def "push : macro" "push =" ["addi sp <- sp, -16"] ++ plain ["push",ret])
+        , ("gap or overlap",layout ["field a:u8 @0","field b:u32 @4"])
+        , ("gap or overlap",layout ["field a:u32 @0","field b:u8 @1"])
+        , ("misaligned",layout ["pad 1","field b:u32 @1"])
+        , ("tail padding",layout ["field a:u32 @0","field b:u8 @4"])
+        , ("invalid layout",layout ["pad 0"])
+        , ("duplicate field",layout ["field a:u8 @0","field a:u8 @1"])
+        , ("instruction inside layout",tick ++ layout ["tick"])
+        , ("outside layout",fields ++ plain ["member f u32 0",ret])
+        , ("scalar type",fields ++ layout ["member f Pair 0"])
+        , ("unsigned 20-bit",def "hi : macro Val" "hi 'v =" ["lui t0 <- 'v"] ++ plain ["hi -1",ret]) ]
+  forM_ yes (uncurry (expect True))
+  forM_ no (uncurry (expect False))
+  expectFor ILP32 True "lw a0, 0(a0)" (get "Load" "lw a0 a0 0")
+  expectFor ILP32 False "u64 requires RV64" (fields ++ layout ["member wide u64 0"])
+  expectFor ILP32 True "lw a0, 4(a0)" accessPair
+  let assembly src = compile LP64 Assembly "test.ph" src
+  unless (assembly (get "Load" "lw a0 a0 0") == assembly (routine "*u32 -> u32" ["lw a0 <- 0[a0]",ret]))
+    (die "load macro changed the assembly")
+  putStrLn (show (length yes + length no + 4) ++ " macro and layout checks passed")
