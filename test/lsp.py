@@ -111,11 +111,32 @@ def exercise(compiler):
         s.edit(text, 3)
         assert s.diagnostics(4) == []
         assert "offset 7" in s.query("hover", row, col)["contents"]["value"]
-        # Keep the call site as the editor range and the template in the message.
+        call = next(i for i, line in enumerate(lines) if "uart_store sb lcr" in line)
+        preview = s.query("hover", call, 3)["contents"]["value"]
+        assert "inclusive-bytes=12" in preview and "exclusive-bytes=12" in preview
+        assert "memory=MMIO:sb:write1" in preview and "sb a1, 3(t0)" in preview
+        assert "sb a1, 0(t0)" not in preview
+        assert s.query("definition", call, 3)["range"]["start"]["line"] == lines.index("uart_store : macro Store Ident Reg Reg")
+        assert {i["label"] for i in s.query("completion", call, lines[call].index("sb"))} == {"sb", "sh", "sw", "sd"}
+        # Report both the expansion and the template location.
         s.edit(text.replace("uart_store sb lcr", "uart_store sb lsr"), 5)
-        err, = s.diagnostics(5)
+        err, template = s.diagnostics(5)
+        assert template["range"]["start"]["line"] == next(i for i, line in enumerate(lines) if "mmio 'op" in line)
+        assert "read-only" in template["message"]
         assert "read-only" in err["message"] and "in uart_store" in err["message"]
         assert err["range"]["start"]["line"] == next(i for i, line in enumerate(lines) if "uart_store sb lcr" in line)
+        # The outer invocation, nested invocation and instruction must all
+        # point to the same rejected expansion. No stale successful preview.
+        nested = "\n".join(["inner : macro Reg", "inner 'r =", "  addi 'r <- t5, 1",
+                            "outer : macro Reg", "outer 'r =", "  inner 'r",
+                            "section text", "f : entry () -> ()", "f:", "  outer t1", "  pseudo ret"])
+        s.edit(nested, 6)
+        assert [d["range"]["start"]["line"] for d in s.diagnostics(6)] == [9, 5, 2]
+        assert "inclusive-bytes" not in s.query("hover", 9, 3)["contents"]["value"]
+        s.edit(nested.replace("t5", "zero"), 7)
+        assert not s.diagnostics(7)
+        assert "exclusive-bytes=0" in s.query("hover", 9, 3)["contents"]["value"]
+        assert "addi t1, zero, 1" in s.query("hover", 5, 3)["contents"]["value"]
         other = "untitled:another.ph"
         s.edit("section text\nf : none -> none\nf =\n\tpseudo call greet\n\tpseudo ret\n", 1, other, True)
         err, = s.diagnostics(1, other)

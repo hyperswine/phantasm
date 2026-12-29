@@ -51,6 +51,12 @@ exports.run = async () => {
   assert(marked.some(t => t.name === 'greet' && t.type === 'function' && t.flags.includes('declaration')));
   assert(!marked.some(t => t.line === 0));
 
+  const macroAt = doc.positionAt(text.indexOf('uart_store sb lcr') + 2);
+  await waitFor(async () => (await query('Hover', macroAt))?.some(h =>
+    h.contents.some(c => c.value.includes('inclusive-bytes=12') && c.value.includes('MMIO'))),
+    'macro expansion preview');
+  assert(marked.some(t => t.name === 'uart_store' && t.type === 'macro'));
+  assert(marked.some(t => t.name === 'field' && t.type === 'parameter'));
   // Only change a disposable buffer, never the checked-in example.
   const copy = await vscode.workspace.openTextDocument({
     language: 'phantasm', content: text.replace('Uart.lsr', 'Uart.ier')

@@ -34,11 +34,11 @@ expandMacros (Surface macros items) = do
     top (b,acc) (i,Explicit n body) = do
       (next,fs) <- foldM (walk field empty []) (b,[]) body
       pure (next,(Source i [],Registers ExplicitLayout n (reverse fs)):acc)
-    code l (Left op) = Right (l,Instruction op)
+    code l (Left stmt) = Right (l,stmt)
     code l _ = bad l "field or pad outside layout"
     field _ (Right x) = Right x
     field l _ = bad l "instruction inside layout"
-    walk :: (Line -> Either Op Field -> Result a) -> Scope -> [Frame]
+    walk :: (Line -> Either Statement Field -> Result a) -> Scope -> [Frame]
          -> (Budget,[a]) -> (Int,Node) -> Result (Budget,[a])
     walk emit scope frames (Budget serial count,acc) (i,node) = do
       let loc = Source i frames
@@ -49,7 +49,8 @@ expandMacros (Surface macros items) = do
             pure (Budget serial charge,row:acc)
       when (charge > 65536) (bad loc "macro expansion limit exceeded")
       case node of
-        Code e -> eval e >>= output . Left
+        Boundary e -> eval e >>= output . Left
+        Code e -> eval e >>= output . Left . Instruction
         MemberDef e -> eval e >>= output . Right
         Apply n args -> do
           when (length frames >= 32) (bad loc "macro nesting limit exceeded")

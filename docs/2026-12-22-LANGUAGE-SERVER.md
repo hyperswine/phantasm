@@ -31,6 +31,13 @@ Type `Uart.` to complete its fields. Try replacing `lsr` with `ier`.
 The checker flags the read from a write-only register. Undo the edit to
 clear the diagnostic.
 
+Hover on `uart_store` at the call with `lcr` to inspect its signature,
+aggregate size, register and MMIO effects and the emitted store. Go to
+Definition jumps to the signature. Quoted operands resolve to parameters
+in their own equation. Completion filters mnemonics by operand kind and
+the selected ABI. A template error reached during expansion is marked
+at the outer invocation, intervening calls and offending template line.
+
 The default ABI is `lp64`. Select `ilp32` for [hello32](../examples/hello32.ph)
 or `fpr-raw-321` for the [raw bridge](../test/interop/bridge.ph). Set
 `phantasm.abi` and reload the window after changing either setting. Each
@@ -47,7 +54,11 @@ server process uses one ABI.
   duplicate declarations. Themes control how semantic token roles and
   modifiers such as `readonly` appear.
 - After 180 ms without an edit, the server pipes the current buffer to
-  `phantasm check --abi lp64 -` with the selected ABI. The CLI handles
+  `phantasm check --abi lp64 -` with the selected ABI. Buffers with macros use
+  `listing` instead, which runs the same verifier and supplies hover previews.
+  The server caches previews for the current buffer version, truncating
+  each to 24 rows of 500 characters. Listings over 16 MiB fall back to
+  checking alone. The CLI handles
   control flow, calling conventions, stack and register state, memory
   permissions and interrupt contracts. New edits cancel obsolete checks.
   Closing a document clears its diagnostics. No source files are written.
@@ -67,7 +78,7 @@ node editors/vscode/server.js --stdio --compiler="$(cabal list-bin exe:phantasm)
 ```
 
 The server uses full-document synchronization and UTF-16 positions. It
-reports the first diagnostic. External symbols resolve to declarations in
+reports the first error and its expansion sites. External symbols resolve to declarations in
 the same file. Cross-file navigation, renaming and formatting are outside
 this version.
 

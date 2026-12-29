@@ -28,7 +28,7 @@ data Scope = Scope { bindings :: M.Map Name Arg, prefix :: String, site :: Line 
 -- A typed syntax constructor, with name resolution deferred until expansion.
 type Expr = Compose ((->) Scope) (Either String)
 type Form = Compose Parser Expr
-data Node = Code (Expr Op) | MemberDef (Expr Field) | Apply Name [Expr Arg]
+data Node = Boundary (Expr Statement) | Code (Expr Op) | MemberDef (Expr Field) | Apply Name [Expr Arg]
 data Macro = Macro Int [Name] [(Int,Node)]
 data Item = Plain Statement | Body Node | Explicit Name [(Int,Node)]
 data Surface = Surface (M.Map Name Macro) [(Int,Item)]
@@ -224,6 +224,24 @@ member ps = (fixed (keyword "pad") *> (Pad <$> here <*> size 1))
     get (TypeValue (Cell w)) = Right w
     get _ = Left "field needs a scalar type"
 
+-- Commit to entry syntax only after the keyword or a complete bare label.
+-- In particular, leave legacy declarations and mnemonic parameters alone.
+boundary :: Params -> Parser Node
+boundary ps = Boundary <$> (header <|> labelDef)
+  where
+    ident = getCompose (identifier ps)
+    header = do
+      (ctor,n) <- try $ do
+        ctor <- choice [keyword "extern" $> External, keyword "export" $> Contract Export,
+                        keyword "trap" $> Contract Trap, pure (Contract Local)]
+        n <- ident <* symbol ":" <* keyword "entry" <* lookAhead (char '(')
+        pure (ctor,n)
+      sig <- entrySignature
+      pure (ctor <$> n <*> pure sig)
+    labelDef = try $ do
+      n <- ident <* symbol ":" <* lookAhead (eof <|> (() <$ oneOf "#\r"))
+      pure (EntryLabel <$> n)
+
 type Row = (Int,String)
 data Group = Definition Int Name [Sort] [Name] [Row] | RecordBody Int Name [Row] | Single Row
 
@@ -286,12 +304,13 @@ parseSource file input = do
       pure (n,Macro i ns nodes)
     definition _ _ = Left "expected macro"
     item sigs (Single row@(i,_)) = (,) i <$> parseRow row
-      ((Plain <$> statement) <|> (Body <$> nodeParser sigs M.empty Nothing i))
+      ((Body <$> boundary M.empty) <|> (Plain <$> statement) <|> (Body <$> nodeParser sigs M.empty Nothing i))
     item sigs (RecordBody i n rows) = (,) i . Explicit n <$> mapM (node sigs M.empty Nothing) rows
     item _ _ = Left "expected declaration"
     node sigs ps ls row@(i,_) = (,) i <$> parseRow row (nodeParser sigs ps ls i)
     nodeParser sigs ps ls i = choice
-      [ MemberDef <$> getCompose (member ps)
+      [ boundary ps
+      , MemberDef <$> getCompose (member ps)
       , do (n,ks) <- try (do n <- name; maybe parserZero (pure . (,) n) (M.lookup n sigs))
            let arg k = getCompose (argument ps ls k) <?> ("argument of " ++ n ++ " (" ++ kindName k ++ ")")
            args <- mapM arg ks

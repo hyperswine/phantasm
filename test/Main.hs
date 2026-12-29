@@ -28,6 +28,7 @@ expectFor abi success fragment src = case compile abi Listing "test.ph" src of
 
 main :: IO ()
 main = do
+  entryChecks
   macroChecks
   firmwareChecks
   hello <- readFile "examples/hello.ph"
@@ -304,3 +305,37 @@ macroChecks = do
   unless (assembly (get "Load" "lw a0 a0 0") == assembly (routine "*u32 -> u32" ["lw a0 <- 0[a0]",ret]))
     (die "load macro changed the assembly")
   putStrLn (show (length yes + length no + 4) ++ " macro and layout checks passed")
+
+entryChecks :: IO ()
+entryChecks = do
+  let entry s body = unlines (["section text","export f : entry " ++ s,"f:"] ++ body)
+      ret = "pseudo ret"
+      unit = entry "() -> ()"
+      generated = unlines ["finish : macro","finish =","  pseudo ret",
+        "make : macro Ident","make 'fn =","  export 'fn : entry (a0 : u32) -> (a0 : u32)",
+        "  'fn:","  .again:","  beq zero, zero, .again","  finish",
+        "section text","make f","make g"]
+  forM_ [LP64, ILP32] $ \abi -> do
+    expectFor abi True "macro-total make calls=2 inclusive-bytes=16 inclusive-instructions=4 exclusive-bytes=8 exclusive-instructions=2" generated
+    expectFor abi True "entry (a0 : *mut u8) -> (a0 : u8)" (entry "(a0 : *mut u8) -> (a0 : u8)" ["lbu a0 <- 0[a0]",ret])
+    let old = routine "u32 -> u32" [ret]
+        new = unlines ["section text","f : entry (a0 : u32) -> (a0 : u32)","f:",ret]
+    case (compile abi Assembly "-" old,compile abi Assembly "-" new) of
+      (Right a,Right b) | a == b -> pure ()
+      _ -> die "entry lowering changed assembly"
+  expect True "mret" (unlines ["extension zicsr","section text","trap irq : entry () -> ()","irq:","mret"])
+  expect True "R_RISCV_CALL_PLT g" (unlines ["section text","extern g : entry () -> ()"] ++ unit
+    ["addi sp <- sp, -16","sd 8[sp] <- ra","pseudo call g","ld ra <- 8[sp]","addi sp <- sp, 16",ret])
+  forM_ [("invalid entry",entry "(a1 : u8) -> ()" [ret]),
+         ("invalid entry",entry "(a0 : u8, a0 : u8) -> ()" [ret]),
+         ("invalid entry",entry "() -> (a1 : u8)" [ret]),
+         ("invalid entry",entry "() -> (a0 : u8, a1 : u8)" [ret]),
+         ("matching entry",unlines ["section text","f : entry () -> ()","g:",ret]),
+         ("missing entry",unlines ["section text","g:",ret]),
+         ("restore s0",unit ["addi s0 <- zero, 1",ret]),
+         ("unbalanced stack",unit ["addi sp <- sp, -16",ret]),
+         ("unavailable",entry "() -> (a0 : u8)" [ret]),
+         ("restore ra",unlines ["section text","extern g : entry () -> ()"] ++ unit ["pseudo call g",ret]),
+         ("trap needs",unlines ["extension zicsr","section text","trap irq : entry (a0 : u32) -> ()","irq:","mret"]),
+         ("duplicate symbol",generated ++ "make f\n")] $ \(msg,src) -> expect False msg src
+  putStrLn "Entry contracts, generated labels, ABI checks and macro totals passed"

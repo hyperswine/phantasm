@@ -1,6 +1,6 @@
 -- Intent: report inclusive, syntactic effects, even on conditional paths.
 -- The verifier, not this summary, establishes stack balance at every join.
-module Phantasm.Effects (summaries) where
+module Phantasm.Effects (summaries, totals) where
 
 import Data.List (intercalate)
 import qualified Data.Map.Strict as M
@@ -8,6 +8,21 @@ import qualified Data.Set as S
 import Phantasm.Check (loadWidths, storeWidth)
 import Phantasm.Layout
 import Phantasm.Syntax
+
+-- Attribute bytes to every enclosing invocation, but charge each byte
+-- exclusively to its direct emitter. Labels cost zero and pairs cost eight.
+totals :: [Decl] -> [String]
+totals decls =
+  [ "macro-total " ++ n ++ " calls=" ++ show (S.size ids)
+    ++ " inclusive-bytes=" ++ show inc ++ " inclusive-instructions=" ++ show (inc `div` 4)
+    ++ " exclusive-bytes=" ++ show exc ++ " exclusive-instructions=" ++ show (exc `div` 4)
+  | (n,(ids,inc,exc)) <- M.toAscList groups ]
+  where
+    combine (a,b,c) (d,e,f) = (S.union a d,b+e,c+f)
+    groups = M.fromListWith combine
+      [ (n,(S.singleton k,size,if depth == 0 then size else 0))
+      | Routine _ _ _ _ body <- decls, (Source _ fs,op) <- body
+      , (depth,Frame n _ k _) <- zip [0::Int ..] (reverse fs), let size = opSize op ]
 
 summaries :: Env -> [(Line,Op)] -> [String]
 summaries env body = map describe (M.toAscList groups)

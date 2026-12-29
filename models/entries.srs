@@ -1,0 +1,56 @@
+# An RV64 entry promises u64 in a0. Allocate 16 bytes, save ra and s0,
+# overwrite s0, then call a leaf returning either u64 or nothing.
+# Choose which saves to reload, whether to release the frame and whether
+# to leave the interrupt mask outstanding. Compare with the plan directly.
+import "facts.srs".
+
+init = start.
+start --> u64 true true true true plan. [allGood]
+start --> (clobbered callee) true true true true plan. [voidCall]
+
+# Enumerate four decisions in order. Keep each plan in the terminal state.
+T R S D M plan --> T R S D M savedRa. [reloadRa]
+T R S D M plan --> T false S D M savedRa. [omitRa]
+T R S D M savedRa --> T R S D M savedS. [reloadS]
+T R S D M savedRa --> T R false D M savedS. [omitS]
+T R S D M savedS --> T R S D M stack. [free]
+T R S D M savedS --> T R S false M stack. [leak]
+T R S D M stack --> T R S D M ready. [restoreMask]
+T R S D M stack --> T R S D false ready. [leaveMasked]
+
+# Registers, frame depth and mask after the call and epilogue.
+T R S D M ready --> (T R S D M trace)
+  (T (R original overwritten select) (S original overwritten select)
+     (D empty allocated select) (M clear masked select) regs) returning. [epilogue]
+original intact = true.
+overwritten intact = false.
+empty balanced = true.
+allocated balanced = false.
+clear unmasked = true.
+masked unmasked = false.
+(T A B F I regs) finish =
+  (((A intact) (B intact) both) (((F balanced) (I unmasked) both) (T u64 same) both) both).
+P State returning --> P (State finish) verdict. [ret]
+
+# Independent characterization of the sole legal trace.
+(u64 R S D M trace) valid = (R S both) (D M both) both.
+((clobbered callee) R S D M trace) valid = false.
+T R S D M plan done = false.
+T R S D M savedRa done = false.
+T R S D M savedS done = false.
+T R S D M stack done = false.
+T R S D M ready done = false.
+P State returning done = false.
+P V verdict done = true.
+T R S D M plan sound = true.
+T R S D M savedRa sound = true.
+T R S D M savedS sound = true.
+T R S D M stack sound = true.
+T R S D M ready sound = true.
+P State returning sound = true.
+P true verdict sound = P valid.
+P false verdict sound = (P valid) false true select.
+start done = false.
+start sound = true.
+check eventually done. [entryTerminates]
+check always sound. [exactReturnContract]

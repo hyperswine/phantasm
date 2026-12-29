@@ -70,10 +70,13 @@ twice 'r =
   spin 'r
   spin 'r
 section text
-export probe : none -> none
-probe =
+make_probe : macro Ident
+make_probe 'symbol =
+  export 'symbol : entry () -> ()
+  'symbol:
   twice t0
   pseudo ret
+make_probe probe
 """)
     asm, obj = out/"macros.s", out/"macros.o"
     data = run(ph, "emit", "--abi", abi, src)

@@ -1,18 +1,26 @@
 module Phantasm.Emit (render, View(..)) where
 
 import Phantasm.Layout
-import Phantasm.Effects (summaries)
+import Phantasm.Effects (summaries, totals)
 import Data.List (intercalate, mapAccumL)
 import qualified Data.Map.Strict as M
 import Text.Printf (printf)
 import Phantasm.Syntax
+
+contract :: Sig -> String
+contract (Sig args out) = "entry " ++ bindings args ++ " -> " ++ bindings (maybe [] pure out)
+  where
+    bindings ts = "(" ++ intercalate ", " [r ++ " : " ++ ty t | (r,t) <- zip argumentRegs ts] ++ ")"
+    ty (UInt w) = mnemonic w
+    ty (Ptr region shapeTy) = (if region == Mutable then "*mut " else "*") ++
+      case shapeTy of { Cell w -> mnemonic w; Record n -> n }
 
 data View = Assembly | Listing deriving Eq
 
 -- Without relaxation, section offsets and instruction counts are exact.
 -- Link-time absolute addresses belong to the disassembler, not this listing.
 render :: View -> Env -> [Decl] -> String
-render view env decls = unlines (header ++ concat groups)
+render view env decls = unlines (header ++ concat groups ++ choose [] (totals decls))
   where
     abi = profile env
     arch = if abi == ILP32 then "RV32I" else "RV64I"
@@ -44,7 +52,7 @@ render view env decls = unlines (header ++ concat groups)
       in (offsets,choose [] (heading : rows ++ ["  tail padding=" ++ show (bytes t-stop)]))
     emit offsets (Device _ n typ addr) =
       (offsets,choose [] [printf "device %s : %s @0x%x" n typ addr])
-    emit offsets (Extern _ n _) = (offsets,[".extern " ++ n])
+    emit offsets (Extern l n sig) = (offsets,choose [".extern " ++ n] ["extern " ++ n ++ " : " ++ contract sig ++ " line " ++ show l])
     emit offsets (Object _ area n size w val) =
       let sec = case area of RO -> ".rodata"; RW -> ".data"; BSS -> ".bss"
           start = M.findWithDefault 0 sec offsets
@@ -61,16 +69,16 @@ render view env decls = unlines (header ++ concat groups)
                  n ++ ":", "  " ++ initData, ".size " ++ n ++ ", " ++ show count]
           layout = [printf "%s+0x%x %s  size=%d align=%d padding=%d  %s" sec pc n count align pad initData]
       in (M.insert sec (pc+count) offsets, choose asm layout)
-    emit offsets (Routine l pub n _ body) =
+    emit offsets (Routine l pub n sig body) =
       let start = M.findWithDefault 0 ".text" offsets
           pcs = scanl (+) start (map (opSize . snd) body)
           heading = [".text",".balign 4"] ++ [".globl " ++ n | pub /= Local] ++ [".type " ++ n ++ ", @function", n ++ ":"]
-          heading' = [printf ".text+0x%x %s:" start n]
+          heading' = [printf ".text+0x%x %s:" start n, "  " ++ show pub ++ " " ++ n ++ " : " ++ contract sig ++ " line " ++ show l]
           rows = concat (zipWith (emitOp l) pcs body)
           footer = [".size " ++ n ++ ", .-" ++ n]
       in (M.insert ".text" (last pcs) offsets, choose heading (heading' ++ summaries env body) ++ rows ++ choose footer [])
     emitOp routine pc (line,op) =
-      let local label = ".Lph_" ++ show routine ++ "_" ++ label
+      let local label = ".Lph_" ++ anchorId routine ++ "_" ++ label
           at :: Int -> String -> String
           at delta text = printf "  %04x  line %-4s %s" (pc + delta) (show line) text
           ins text = choose ["  " ++ text] [at 0 text]

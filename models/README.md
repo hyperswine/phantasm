@@ -40,6 +40,16 @@ This excludes stack accesses, address bounds, aliasing and runtime values.
 The checks establish properties of these finite models. They do not prove
 the Haskell implementation sound for arbitrary programs.
 
+## Entry and return contracts
+
+[entries.srs](entries.srs) explores 32 RV64 epilogues. A routine saves
+`ra` and `s0`, changes `s0`, calls a leaf and promises a u64 result.
+The choices are a typed or void callee, whether to reload each register,
+release the frame and restore the interrupt mask. Every path must reach
+a verdict and exactly the fully restored, typed plan should pass. The test
+driver independently builds each plan as Phantasm source. This model
+assumes a valid prologue and covers one call and one saved register.
+
 ## Reproduce
 
 Use an FP-RISC checkout with Sol SRS and the Spot backend built. From the
@@ -48,6 +58,7 @@ Phantasm root with the two repositories side by side, run
 ```sh
 export FPR="$PWD/../fprisc/fpr"
 export SRS_SPOT="$PWD/../fprisc/build/srs-spot"
+"$FPR" srs check models/entries.srs
 "$FPR" srs check models/joins.srs
 "$FPR" srs check models/access.srs
 cabal build exe:phantasm

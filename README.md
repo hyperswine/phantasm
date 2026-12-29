@@ -55,8 +55,33 @@ read_word =
 Try `phantasm listing --abi lp64 examples/qos-virt.ph` to inspect register
 effects, byte counts, and definition and invocation lines. See the
 [macro intent](docs/2026-12-28-PHANTASM-MACROS-INTENT.md) for the operand
-kinds, local labels, nesting limits and layout rules. The editor still
-relies on CLI diagnostics for macro-specific checks.
+kinds, local labels, nesting limits and layout rules. Hover over a macro call in
+the [editor](docs/2026-12-22-LANGUAGE-SERVER.md) to see the checked expansion.
+Each `macro-total` row counts all nested code inclusively and only directly
+emitted code exclusively. Use exclusive counts when adding across macros.
+
+## Entry contracts
+
+An entry binds argument registers in order from `a0` to `a7`. The result is
+either `()` or a single `a0` binding. For example, a macro can emit checked
+symbols in the text section.
+
+```text
+reader : macro Ident
+reader 'fn =
+  export 'fn : entry (a0 : *u8) -> (a0 : u8)
+  'fn:
+  lbu a0 <- 0[a0]
+  pseudo ret
+
+section text
+reader first_byte
+```
+
+Omit `export` for a local entry. Put the matching label immediately after
+its contract in the same expansion. An `extern` has only a contract.
+A `trap` requires `entry () -> ()`, the Zicsr extension and a trap return.
+The checker applies the same rules to entries and ordinary routines.
 
 ## Reading a routine
 
@@ -70,7 +95,7 @@ first_byte =
 
 A pointer arrives in `a0` and the unsigned byte leaves in the same register.
 Use `extern` on a signature for a trusted external routine. Otherwise supply
-a matching definition. Routines are local unless marked `export`. Labels
+a matching definition. Routines are local unless marked `export`. Branch labels
 begin with a dot and are local to one routine. A line holds one declaration,
 definition, label or instruction. Use `#` for comments.
 
@@ -241,5 +266,5 @@ The test exercises high bits, wraparound and register preservation. Inspect
 ### Optional type model checks
 
 The [Sol models](models/README.md) check control-flow joins and memory
-access rules. The test driver also compares all 880 modeled accesses
-and all 169 pairs of joined facts with the Phantasm checker.
+access rules. The test driver also compares 32 return plans, 880 memory accesses
+and 169 pairs of joined facts with the Phantasm checker.

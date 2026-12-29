@@ -1,6 +1,6 @@
 # Phantasm intent: direct-mapped macros, explicit layouts and register contracts (28 December 2026)
 
-Updated 29 December 2026. This intent records the direction discussed on 27–28 December. M1–M3 below describe the implemented prototype. M4–M6 are proposals. Existing routine, extern, struct and registers declarations remain supported.
+Updated 29 December 2026. This intent records the direction discussed on 27–28 December. M1–M5 describe the implemented prototype. M6 is a roadmap only. Existing routine, extern, struct and registers declarations remain supported.
 
 This continues [the original Phantasm intent](2026-12-22-PHANTASM-INTENT.md), which left macros out of the first prototype.
 
@@ -27,7 +27,7 @@ A layout that a struct would have described is either written by hand, with expl
 
 Migrate routines and structs incrementally. Decide whether to retire their syntax only after all examples and firmware tests work with the replacements.
 
-Without functions, reusable code is a macro expansion, or a label with a declared register contract. A macro does not create a callable entry. FP-RISC, a trap vector, and the linker still need exported symbols. Those symbols stay visible: a label, the registers it expects, and the instructions that follow. The expansion listing shows them.
+Without functions, reusable code is a macro expansion, or a label with a declared register contract. A macro creates a callable entry only by emitting an explicit contract and matching label. FP-RISC, a trap vector, and the linker still need exported symbols. Those symbols stay visible: a label, the registers it expects, and the instructions that follow. The expansion listing shows them.
 
 Without structs, offsets and padding are written in the source, or produced by a macro and then shown in the listing. Current Phantasm already computes struct padding and shows it in the listing. This direction moves that information into the source, or into an expansion the listing prints, so the offsets are visible rather than inferred.
 
@@ -146,13 +146,13 @@ Keep `struct` for existing inferred layouts and `registers` for sparse MMIO maps
 
 The value ABI fits this shape. Tagged integers, cell headers, and the compact versus legacy layout are loads, masks, shifts, and named offsets. The runtime around that ABI is not only layout. Allocation, the actor scheduler, and the context switch use calls, saved registers, and, on hosted RISC-V, `s11` for fuel. Those can be written with macros and labels, and they stay the verbose part.
 
-## M4. Entry contracts (proposed)
+## M4. Entry contracts
 
 A label plus a declared register contract can stand in for a function. A macro may generate that label and its body. The exported symbol and the contract remain in the source or in the listing.
 
 This matters at the boundaries. FP-RISC calls into the HAL. Trap entry and `mret` are entries. The current QOS UART test calls back into checked register routines. Dropping functions does not drop those symbols.
 
-One possible spelling retains explicit boundary information. This syntax is illustrative and does not parse yet.
+Use register-first bindings for entry contracts. Empty lists are written `()`. Ordinary entries take consecutive a0 through a7 inputs and at most one a0 result. Trap contracts have no bindings.
 
 ```text
 extern console_write : entry (a0 : *u8, a1 : u32) -> (a0 : u32)
@@ -163,13 +163,22 @@ uart_read:
   pseudo ret
 ```
 
-Lower entries to the existing routine representation first. Preserve checks for saved registers, stack restoration, control-flow boundaries, calls, trap entry and return. A macro does not create a callable symbol in M1–M3.
+Use a bare name for a local entry or prefix it with export, extern or trap. Require a matching label for every definition. Support generating the contract, label and body together in a macro with an explicit Ident argument. Keep ordinary routines and structs. Lower entries to the existing routine representation first. Preserve checks for saved registers, stack restoration, control-flow boundaries, calls, trap entry and return. The contract and label must originate in the same expansion. See the [reader example](../README.md#entry-contracts) and the [UART callbacks](../examples/qos-virt.ph).
 
-## M5. Editor and reporting (proposed)
+## M5. Editor and reporting
 
-Extend the editor index with macro signatures, kind-aware completion, navigation, parameter highlighting, expansion preview and diagnostics at both call and definition. Add aggregate code-size reporting by macro, distinguishing inclusive from exclusive counts. Consider optional declarations limiting writes once effect reports have been exercised on drivers.
+The editor index supports macro signatures, kind-aware completion, navigation, parameter highlighting, expansion preview and diagnostics at both call and definition. The listing reports inclusive and exclusive code sizes by macro. Consider optional declarations limiting writes once effect reports have been exercised on drivers.
 
-## M6. Builtin ABI (proposed)
+Use the compiler listing for hover previews and register, stack and memory effects. Count each emitted instruction against every enclosing expansion inclusively and against its innermost expansion exclusively. Report totals per macro. Keep size budgets and write restrictions advisory until driver measurements justify enforcement.
+
+## M6. Builtin ABI (future work)
+
+1. M6a establishes a versioned RV64 integer profile with bidirectional tests against current FP-RISC.
+2. M6b coordinates RV32 raw imports, exports and register conventions with the compiler and adds matching tests.
+3. M6c specifies tagged values, records, runtime context and reserved registers.
+4. M6d replaces QOS Native HAL components incrementally in QEMU, starting with UART, PLIC and virtio.
+
+None of these steps is required for M4 or M5.
 
 Supporting the FP-RISC Builtin ABI, including on RV32, is part of the eventual rewrite and is not solved by macros alone.
 
@@ -185,7 +194,8 @@ Start with raw integer calls, then tagged values, record fields, UART, PLIC, vir
 
 - Preserve existing checks. Exercise nested macros, repeated labels, aliasing, typed operands, layout gaps, branch distance after expansion, stack balance and invalid MMIO access.
 - Keep [the handwritten UART fixture](../test/firmware/qos-virt-original.ph) independent of [the macro version](../examples/qos-virt.ph). Compare object and linked text and read-only data with compression and relaxation disabled. Run the linked firmware against the pinned QOS driver in QEMU. The expected serial output is exactly `Phantasm -> QOS` followed by a newline.
-- The prototype keeps caller-supplied temporaries. Automatic scratch allocation would require a separate liveness design. Whether to retire routines and structs, how to express entry contracts, the acceptable duplication budget and RV32 ABI details remain open.
+- The prototype keeps caller-supplied temporaries. Automatic scratch allocation would require a separate liveness design. The acceptable duplication budget and RV32 ABI details remain open.
+- Retain 194 compiler checks, 11 Sol properties and the 880 memory and 169 join comparisons. Add entry and call preservation checks in Sol, compare entry and routine machine code and test the editor over LSP.
 
 ### Verification on 29 December 2026
 
@@ -205,6 +215,12 @@ Without the QOS argument the test still compares both UART objects.
 The RV32 and RV64 matrix also assembles and links repeated nested labels
 and PC-relative address pairs. The compiler suite adds 68 macro and layout
 checks to the original 126 cases.
+
+### M4 and M5 verification
+
+Both ABI matrices assemble and link macro-generated entry labels with nested branches and paired relocations. The entry-based UART example matches the handwritten reference at the object and linked stages, including the QOS serial output above. The entry checks include assembly equality with ordinary routines, rejection of nonstandard register assignments and restoration failures.
+
+Both Sol engines verify the original 11 properties and the two [entry properties](../models/entries.srs). The CLI suite exercises all 32 return plans in addition to the memory and join cases. Editor tests cover scoped parameters, completion, invocation-specific previews, nested diagnostics and recovery after editing.
 
 ## References
 

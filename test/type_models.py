@@ -209,9 +209,33 @@ def differential_joins(tmp, source):
     print(f"{total} join pairs matched")
 
 
+def check_entries():
+    # Mirror the plans in entries.srs. Only a typed result and complete
+    # restoration of the caller's state satisfy this particular contract.
+    for typed, ra, saved, free, mask in itertools.product([False, True], repeat=5):
+        result = "(a0 : u64)" if typed else "()"
+        lines = ["extension zicsr", "section text", "extern leaf : entry () -> " + result,
+                 "export probe : entry () -> (a0 : u64)", "probe:",
+                 "addi sp <- sp, -16", "sd 8[sp] <- ra", "sd 0[sp] <- s0",
+                 "addi s0 <- zero, 1", "pseudo call leaf"]
+        if ra:
+            lines.append("ld ra <- 8[sp]")
+        if saved:
+            lines.append("ld s0 <- 0[sp]")
+        if free:
+            lines.append("addi sp <- sp, 16")
+        lines.append("pseudo irq_save t2")
+        if mask:
+            lines.append("pseudo irq_restore t2")
+        compare("\n".join(lines + ["pseudo ret", ""]), "lp64", all([typed, ra, saved, free, mask]))
+    print("32 entry and return plans matched")
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Usage: python3 test/type_models.py PATH_TO_PHANTASM")
+    verify("entries.srs", 127, "entryTerminates exactReturnContract")
+    check_entries()
     verify("joins.srs", 2380, "completeTriple noInventedFact predecessorOrder grouping idempotent greatestCommonFact")
     verify("access.srs", 1895, "reachesVerdict permissionsAndSpace widthAndArchitecture loadResultAndStoreEffect legalOperationsAccepted")
     with tempfile.TemporaryDirectory() as directory:

@@ -94,3 +94,32 @@ test('all shipped examples index with the intended ABI', () => {
     assert(tokens(doc).length > 0);
   }
 });
+
+test('macro names, private labels, parameters and register-first entries have separate scopes', () => {
+  const lines = [
+    'outer : macro Reg Ident', "outer 'x 'name =", "  export 'name : entry () -> ()",
+    "  'name:", '  .again:', "  load lbu 'x", '  jal zero, .again',
+    'load : macro Load Reg', "load 'k 'x =", "  'k 'x <- 0[a0]",
+    'section text', 'outer t0 go', 'f : entry () -> ()', 'f:', '  pseudo ret'
+  ];
+  const doc = analyze(lines.join('\n'), 'ilp32');
+  assert.equal(doc.error, undefined);
+  const at = (line, name) => doc.at({line, character: lines[line].indexOf(name)});
+  assert.equal(at(5, 'load').entry.range.start.line, 7);
+  assert.equal(at(5, 'x').entry.range.start.line, 1);
+  assert.equal(at(9, 'x').entry.range.start.line, 8);
+  assert.equal(at(6, 'again').entry.range.start.line, 4);
+  assert.equal(at(13, 'f').entry.range.start.line, 12);
+  assert.equal(at(11, 'outer').detail, lines[0]);
+  assert.deepEqual(doc.complete({line: 5, character: 7}).map(e => e.label), ['lb','lbu','lh','lhu','lw']);
+  assert.deepEqual(doc.complete({line: 5, character: 12}).map(e => e.label), ['x']);
+  assert(tokens(doc).some(([i, n, kind, flags]) => i === 1 && n === 'x' && kind === 'parameter' && flags === 1));
+});
+
+test('layout members and incomplete macro signatures remain editable', () => {
+  const src = ['layout Pair =', '  field first : u32 @0', '  field second : u32 @4',
+    'section text', '  lw a0 <- Pair.', 'broken : macro constructor', 'broken '].join('\n');
+  const doc = analyze(src, 'lp64');
+  assert.deepEqual(doc.complete({line: 4, character: 16}).map(e => e.label), ['first','second']);
+  assert.deepEqual(doc.complete({line: 6, character: 7}), []);
+});

@@ -117,9 +117,28 @@ scalar = choice [keyword "u8" $> U8, keyword "u16" $> U16, keyword "u32" $> U32,
 shape :: Parser Shape
 shape = (Cell <$> scalar) <|> (Record <$> name)
 
+valueType :: Parser Ty
+valueType = (symbol "*" *> (Ptr <$> option ReadOnly (keyword "mut" $> Mutable) <*> shape)) <|> (UInt <$> scalar)
+
+-- Keep register assignments explicit at the boundary. Sig represents
+-- precisely the supported contiguous argument prefix and optional a0.
+entrySignature :: Parser Sig
+entrySignature = do
+  args <- bindingsFor argumentRegs
+  symbol "->"
+  out <- bindingsFor ["a0"]
+  pure (Sig args (case out of { [t] -> Just t; _ -> Nothing }))
+  where
+    bindingsFor rs = do
+      pairs <- between (symbol "(") (symbol ")") (pair `sepBy` symbol ",")
+      unless (map fst pairs == take (length pairs) rs)
+        (fail "invalid entry register order or count")
+      pure (map snd pairs)
+    pair = (,) <$> reg <* symbol ":" <*> valueType
+
 binding :: Reg -> Parser Ty
 binding expected = do
-  ty <- (symbol "*" *> (Ptr <$> option ReadOnly (keyword "mut" $> Mutable) <*> shape)) <|> (UInt <$> scalar)
+  ty <- valueType
   r <- option expected (symbol "@" *> reg)
   when (r /= expected) (fail ("expected " ++ expected ++ " for this ABI binding"))
   pure ty
@@ -141,7 +160,7 @@ literal = lexeme (string "b\"" *> many byte <* char '"')
                   <|> (char '\\' *> choice [char '0' $> '\0', char 'n' $> '\n',
                                              char '"' $> '"', char '\\' $> '\\']))
 
-data Statement = Section (Maybe Section) | External Name Sig
+data Statement = Contract Kind Name Sig | EntryLabel Name | Section (Maybe Section) | External Name Sig
                | Function Kind Name Sig | Storage Name Int Shape
                | Registers LayoutKind Name [Field] | Peripheral Name Name Integer | Extension
                | Define Name | Initialize Name Init | Instruction Op
@@ -193,6 +212,10 @@ collectSource = collect Nothing
     bad i msg = Left (show i ++ ": " ++ msg)
     collect _ [] = Right []
     collect _ ((_,Section sec):xs) = collect (Just sec) xs
+    collect sec ((i@(Source _ fs),Contract kind n sig):(j@(Source _ gs),EntryLabel d):xs)
+      | n == d && fs == gs = collect sec ((i,Function kind n sig):(j,Define d):xs)
+    collect _ ((i,Contract _ n _):_) = bad i ("expected matching entry label " ++ n ++ ": in the same expansion")
+    collect _ ((i,EntryLabel n):_) = bad i ("missing entry contract for " ++ n)
     collect sec ((i,x):xs) = case (sec,x,xs) of
       (_,Registers io n fs,_) -> (Layout i io n fs :) <$> collect sec xs
       (_,Peripheral n rec addr,_) -> (Device i n rec addr :) <$> collect sec xs
