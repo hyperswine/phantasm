@@ -1,8 +1,8 @@
 # Phantasm intent: direct-mapped macros, explicit layouts, no functions (28 December 2026)
 
-Kind: draft intent. This records a design direction from the 27 and 28 December discussion. It is not a language specification and not an implementation. The spellings below are sketches. Nothing in this draft has been added to the Phantasm tree.
+Kind: draft intent. This records a design direction from the 27 and 28 December discussion, amended later on 28 December with the functional macro syntax. It is not a language specification and not an implementation. The spellings below are sketches.
 
-It continues [Phantasm, typed RISC-V assembly: intent (22 December 2026)](https://github.com/hyperswine/phantasm/blob/0ac4507bc80e2387d575e820cb067e09419887e3/docs/2026-12-22-PHANTASM-INTENT.md). That document left macros out of the first prototype. Phantasm `main` is still `0ac4507bc80e2387d575e820cb067e09419887e3`.
+It continues [Phantasm, typed RISC-V assembly: intent (22 December 2026)](https://github.com/hyperswine/phantasm/blob/0ac4507bc80e2387d575e820cb067e09419887e3/docs/2026-12-22-PHANTASM-INTENT.md). That document left macros out of the first prototype. Apart from this document, the Phantasm tree is unchanged since `0ac4507bc80e2387d575e820cb067e09419887e3`.
 
 ## Goal
 
@@ -33,26 +33,53 @@ Without structs, offsets and padding are written in the source, or produced by a
 
 ## Macros
 
-A macro is a typed template over the syntax tree. Each parameter says whether it is a register, an instruction, a type, or a compile-time value. Expansion substitutes those pieces. It emits only the instructions written in the body.
+A macro is a typed template over the syntax tree. Each parameter says whether it is a register, an identifier, an instruction, a type, or a compile-time value. Expansion substitutes those pieces. It emits only the instructions written in the body.
+
+The syntax is meant to look functional and to be easy to parse. A macro is a signature line, then an equation, the same shape as a Phantasm routine. The signature names the parameter kinds. The equation binds those parameters with a leading quote, and the body is indented under `=`.
 
 ```text
-macro mmio_wait_bit (dev: reg, status: reg, bit: val) : uses status =
-  .wait:
-    mmio lbu status <- Uart.lsr[dev]
-    andi status <- status, bit
-    beq status, zero, .wait
+mymacro : macro Reg Reg Reg
+mymacro 'r1 'r2 'r3 =
+  1: # means, dont count this, generate a random unique label
+    beq 'r1 100 '1f
+    add 'r1 'r2, r3
+    inc 'r1
+    j 1b
+  2:
+    nop
+
+jumptonamemacro : macro Ident Ident
+jumptonamemacro 'name 'name2 =
+  j {{'name}_{'name2}}
 ```
 
-`uses status` declares the register the macro writes, so a caller can see the clobber. A temporary the macro needs is passed in, unless the macro declares a fresh name.
-
-Hygiene renames labels and any declared fresh names at each expansion, so `.wait` inside the macro cannot collide with a caller label. Registers are not renamed, because the caller chose them. If a fresh temporary is allowed, it must be a register the caller is not holding live, and the listing shows which register was chosen.
-
-An instruction parameter lets one macro cover a width without hiding the mnemonic:
+Inside a body, a quoted name is a parameter and a bare name is an ordinary register or symbol. In the first example, `'r1` and `'r2` are parameters, and `r3` is a real register. A use is an application, with no quotes on the arguments:
 
 ```text
-macro load_at (op: instr, dst: reg, base: reg, off: val) =
-  op dst <- off[base]
+mymacro t0 t1 t2
 ```
+
+The body ends where the indentation returns to the left margin.
+
+`1:` is a label local to the macro. It is not a label the caller can name, and each expansion gets its own copy, so two uses of the same macro cannot collide. The comment in the sketch says to generate a random unique label. A deterministic name, such as one built from the macro name and the expansion number, would keep the listing and the object file the same on every build. Which of those to use is still open.
+
+`'1f` refers to `1:` forward, and `1b` refers to `1:` backward, in the same way GNU assembler numeric labels do. In the sketch, the forward reference is quoted and the backward reference is not. Whether both references are quoted is still open. If each number is defined only once in the macro, forward and backward name the same label.
+
+`{{'name}_{'name2}}` builds a symbol from identifier parameters. That name is not renamed by hygiene, which is how a macro jumps to a label the caller chose. Concatenation can collide: `ab` with `c`, and `a` with `bc`, both produce `ab_c`. The checker should reject a generated name that already exists.
+
+The second definition in the sketch was written `jumptonamemacro 'name 'name2'=`. The quote before `=` is treated here as a typo.
+
+Hygiene renames the numeric local labels, and any declared fresh names, at each expansion. Registers are not renamed, because the caller chose them. If a fresh temporary is allowed, it must be a register the caller is not holding live, and the listing shows which register was chosen.
+
+An instruction parameter lets one macro cover a width without hiding the mnemonic. Written in the same signature-and-equation form:
+
+```text
+load_at : macro Instr Reg Reg Val
+load_at 'op 'dst 'base 'off =
+  'op 'dst <- 'off['base]
+```
+
+The instruction spelling in that sketch still uses Phantasm's `<-`. The two examples above use the classic operand order. Which operand order a macro body uses is still open.
 
 The checker rejects an `op` that is not a load, or whose width does not match `dst` and the pointer type. The instruction in the expansion is the instruction the caller named.
 
@@ -70,13 +97,16 @@ Expansion duplicates the instructions at each use. That is acceptable for short 
 A layout is a set of named offsets and explicit padding. It can be written by hand, or generated by a macro:
 
 ```text
-macro layout Counts =
+counts_layout : macro
+counts_layout =
   field last  : u8  @0
   pad 3
   field calls : u32 @4
   field irqs  : u16 @8
   pad 2
 ```
+
+This layout form applies the same signature-and-equation shape. It was not part of the syntax sketch, so the field lines themselves are still a sketch.
 
 Either way, `sb Counts.last[a0] <- a1` stays a named field access on a pointer. The padding is part of the definition, not a silent insertion by the checker.
 
@@ -102,7 +132,11 @@ Phantasm is RISC-V only. The Portable host on AArch64 and x86-64 is outside this
 
 - Whether functions and structs are removed, or only avoided. The discussion said "probably".
 - Whether a macro may introduce a fresh temporary register, or must always receive one from the caller.
-- The exact syntax for macro parameters, `uses`, layouts, and label contracts. The forms above are sketches.
+- Whether a numeric local label is given a random unique name, as the syntax comment says, or a deterministic unique name.
+- Whether forward and backward references to those labels are both quoted.
+- Whether macro bodies use classic operand order, as in the syntax sketch, or Phantasm's `<-`.
+- How a macro declares the registers it writes. The earlier sketch used `uses`, and the new syntax does not show it.
+- The syntax for layouts and label contracts. The layout form above only borrows the new signature-and-equation shape.
 - How an exported entry declares its register contract once routines are gone.
 - How much duplication from macro expansion is acceptable in the loader, virtio, and the runtime.
 - The RV32 Builtin ABI profile, and the compiler change that would allow raw exports on RV32.
