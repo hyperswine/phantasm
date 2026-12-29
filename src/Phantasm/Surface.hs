@@ -81,7 +81,9 @@ labelWord (Shadowed s) = Left ("label " ++ s ++ " is ambiguous: pass ." ++ s
 labelWord x = word x
 
 integer :: Params -> Form Integer
-integer ps = parameter ps Val get <|> fixed (option id (symbol "-" $> negate) <*> number)
+-- Keep the old no-space rule: `char '-'` does not skip blanks, while
+-- `symbol "-"` would accept `- 1`. Numeric values stay adjacent to the sign.
+integer ps = parameter ps Val get <|> fixed (option id (char '-' $> negate) <*> number)
   where get (Literal v) = Right v
         get _ = Left "expected Val"
 
@@ -142,14 +144,20 @@ argument ps locals k = case k of
       if op `elem` opNames k then Right (WordArg op)
         else Left ("expected " ++ kindName k ++ " mnemonic, got " ++ op)
   where
-    ownLabel = Compose (symbol "." *> maybe (fail "pass a routine's label without the dot")
+    -- `char '.'` keeps `.done` strict. `symbol "."` would accept `. done`.
+    ownLabel = Compose (char '.' *> maybe (fail "pass a routine's label without the dot")
                                           (getCompose . privateLabel) locals)
     classify n | maybe False (M.member ('.':n)) locals = Shadowed n
                | otherwise = WordArg n
 
--- Numeric labels are private to this expansion. A number has one definition,
--- so direction errors are unambiguous and diagnosed even in unused macros.
+-- Numeric labels are private to this expansion. The spelling is an integer,
+-- as in GNU assembler, so `01` and `1` name the same label. Comparing the
+-- raw digit strings would reject `1b` after `01:`. A number has one
+-- definition, so direction errors stay unambiguous even in unused macros.
 type Labels = M.Map String Int
+
+numericLabel :: Parser String
+numericLabel = show <$> (read <$> many1 digit :: Parser Integer)
 
 -- The rest of a dotted label that this macro defines, in its own namespace.
 privateLabel :: Labels -> Form Name
@@ -199,15 +207,16 @@ instruction ps locals line = choiceF
       n <- word arg
       maybe (Left ("wrong instruction class for " ++ n)) Right (lookup n ops)) <|> fixed opcode
     private n = Compose (pure (resolve (\env -> Right (prefix env ++ n))))
-    dotted = sym "." *> (external <|> local)
+    -- Dotted labels use `char '.'`, matching the collector and the old parser.
+    dotted = fixed (char '.') *> (external <|> local)
     external = Compose (lookAhead (oneOf "'{") *> getCompose (identifierAs ps labelWord))
     local = maybe (fixed name) privateLabel locals
     definition = dotted <|> Compose (do
-      n <- lexeme (many1 digit)
+      n <- lexeme numericLabel
       when (locals == Nothing) (fail "numeric labels require a macro")
       getCompose (private ("num_" ++ n)))
     target = dotted <|> Compose (do
-      n <- many1 digit
+      n <- numericLabel
       dir <- lexeme (oneOf "fb")
       case locals >>= M.lookup n of
         Just i | (if dir == 'f' then i > line else i < line) -> getCompose (private ("num_" ++ n))
@@ -294,7 +303,7 @@ parseSource file input = do
         (at i ("reserved macro name " ++ n))
       pure (M.insert n ks m)
     add m _ = Right m
-    labels m row@(i,_) = case parseRow row ((many1 digit <|> ((:) <$> char '.' <*> name)) <* horizontal <* symbol ":") of
+    labels m row@(i,_) = case parseRow row ((numericLabel <|> ((:) <$> char '.' <*> name)) <* horizontal <* symbol ":") of
       Right n | M.member n m -> at i ("duplicate macro label " ++ n)
               | otherwise -> Right (M.insert n i m)
       Left _ -> Right m
