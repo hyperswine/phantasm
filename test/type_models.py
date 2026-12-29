@@ -42,11 +42,13 @@ def probe(region, permission, width, space, op, result):
             f"{setup}  {marker}{op} {operands}\n  pseudo ret\n")
 
 
-def compare(program, abi, accepted):
+def compare(program, abi, accepted, fragment=None):
     p = subprocess.run([sys.argv[1], "check", "--abi", abi, "-"],
                        input=program, capture_output=True, text=True)
     if p.returncode != (0 if accepted else 1) or (not accepted and "-:" not in p.stderr):
         raise SystemExit(f"{abi} expected acceptance={accepted}\n{program}{p.stdout}{p.stderr}")
+    if not accepted and fragment and fragment not in p.stderr:
+        raise SystemExit(f"{abi} expected diagnostic fragment {fragment!r}\n{program}{p.stdout}{p.stderr}")
 
 
 def differential(tmp, source):
@@ -199,10 +201,14 @@ def differential_joins(tmp, source):
                 ty = VALUE_TYPES[verdict]
                 compare_join(join_probe(lhs, rhs, ty, ["  addi a0 <- t1, 0"]), True)
                 wrong = "*mut " + ty[1:] if ty.startswith("*") and not ty.startswith("*mut ") else ("u64" if ty == "u8" else "u8")
-                compare_join(join_probe(lhs, rhs, wrong, ["  addi a0 <- t1, 0"]), False)
+                # A setup failure must not count as the expected type rejection.
+                frag = ("Ptr Mutable" if wrong.startswith("*mut ")
+                        else "UInt U64" if wrong == "u64" else "UInt U8")
+                compare_join(join_probe(lhs, rhs, wrong, ["  addi a0 <- t1, 0"]), False, frag)
             elif verdict == "(io uart ptr)":
                 compare_join(join_probe(lhs, rhs, "u8", ["  mmio lbu a0 <- Port.data[t1]"]), True)
-                compare_join(join_probe(lhs, rhs, "u8", ["  lbu a0 <- Port.data[t1]"]), False)
+                compare_join(join_probe(lhs, rhs, "u8", ["  lbu a0 <- Port.data[t1]"]), False,
+                             "explicit mmio")
             else:
                 raise SystemExit(f"unexpected join verdict: {verdict}")
             total += 1
@@ -227,7 +233,16 @@ def check_entries():
         lines.append("pseudo irq_save t2")
         if mask:
             lines.append("pseudo irq_restore t2")
-        compare("\n".join(lines + ["pseudo ret", ""]), "lp64", all([typed, ra, saved, free, mask]))
+        accepted = all([typed, ra, saved, free, mask])
+        # Check the first diagnostic the verifier reports. A setup failure
+        # would otherwise look like the expected rejection.
+        fragment = None if accepted else (
+            "interrupt state" if not mask else
+            "unbalanced" if not free else
+            "restore ra" if not ra else
+            "restore s0" if not saved else
+            "clobbered")
+        compare("\n".join(lines + ["pseudo ret", ""]), "lp64", accepted, fragment)
     print("32 entry and return plans matched")
 
 
