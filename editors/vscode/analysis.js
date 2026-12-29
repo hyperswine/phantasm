@@ -20,6 +20,8 @@ for (const [prefix, count, role] of [['a', 8, 'Argument'], ['t', 7, 'Caller-save
 }
 register.set('a0', 'First argument and result register');
 
+const isRV32 = abi => abi === 'ilp32' || abi === 'fpr-raw-rv32-v1';
+
 function vocabulary(abi, csr) {
   const words = new Map(register);
   const add = (names, operands) => {
@@ -30,7 +32,7 @@ function vocabulary(abi, csr) {
   add('beq bne blt bge bltu bgeu', 'rs1, rs2, .label');
   add('lb lbu lh lhu lw', 'rd <- offset[base]');
   add('sb sh sw', 'offset[base] <- rs');
-  if (abi !== 'ilp32') {
+  if (!isRV32(abi)) {
     add('ld lwu', 'rd <- offset[base]');
     add('sd', 'offset[base] <- rs');
     add('addw subw sllw srlw sraw', 'rd <- rs1, rs2');
@@ -227,7 +229,7 @@ function analyze(text, abi) {
     } else if (sort && !before.endsWith('.')) {
       const choices = names => names.map(name => ({ name, detail: words.get(name) || sort }));
       if (sort === 'Reg') items = choices([...register.keys()]);
-      else if (sort === 'Type') items = [...types.values(), ...choices(abi === 'ilp32' ?
+      else if (sort === 'Type') items = [...types.values(), ...choices(isRV32(abi) ?
         ['u8','u16','u32'] : ['u8','u16','u32','u64'])];
       else if (sort === 'Ident') items = [...rows[line].labels.values(), ...globals.values(),
         ...types.values(), ...[...types.values()].flatMap(t => [...t.fields.values()])];

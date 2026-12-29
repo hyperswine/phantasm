@@ -46,19 +46,25 @@ tell method params extra s = case s of (c, n) ->
   (w, c) = Child.write (unwrap (Utf8.encode "Content-Length: {String.len body}\r\n\r\n{body}")) c;
   case w of Ok _ -> (c, n) | Err why -> fail c why.
 
-body : unsafe Int -> Bytes -> Child -> (Bytes, Child) .
-body need got c = if need <= 0 then (got, c) else (
-  (r, c) = Child.read need patience c;
-  case r of Ok b -> body (need - Bytes.len b) (Bytes.concat [got, b]) c | Err why -> fail c why).
+body : unsafe Int -> Int -> Bytes -> Child -> (Bytes, Child) .
+body deadline need got c = if need <= 0 then (got, c) else (
+  remaining = deadline - Sys.uptimeMs Unit;
+  if remaining <= 0 then fail c "reply body timed out" else (
+    (r, c) = Child.read need remaining c;
+    case r of
+        Ok b -> (if Bytes.len b == 0 then fail c "reply body timed out"
+                 else body deadline (need - Bytes.len b) (Bytes.concat [got, b]) c)
+      | Err why -> fail c why)).
 
 decimal text = List.fold (fn n i -> n * 10 + String.at text i - 48) 0 (List.range 0 (String.len text - 1)).
 
 nextMessage s = case s of (c, n) ->
+  deadline = Sys.uptimeMs Unit + patience;
   (h, c) = Child.expect "\r\n\r\n" patience c;
   header = case h of Ok b -> Utf8.decodeReplace b | Err why -> "(no header: {why})";
   if not (String.startsWith "Content-Length:" header) then fail c "check failed: a Content-Length header, got '{header}'"
   else (
-    (b, c) = body (decimal (String.trim (String.slice header 15 (String.len header)))) (unwrap (Bytes.fromList [])) c;
+    (b, c) = body deadline (decimal (String.trim (String.slice header 15 (String.len header)))) (unwrap (Bytes.fromList [])) c;
     case J.parse (Utf8.decodeReplace b) of Ok reply -> (reply, (c, n)) | Err why -> fail c why).
 
 call method params s = case s of (c, n) ->

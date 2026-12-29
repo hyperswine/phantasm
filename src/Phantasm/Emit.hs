@@ -23,7 +23,7 @@ render :: View -> Env -> [Decl] -> String
 render view env decls = unlines (header ++ concat groups ++ choose [] (totals decls))
   where
     abi = profile env
-    arch = if abi == ILP32 then "RV32I" else "RV64I"
+    arch = if native abi == U32 then "RV32I" else "RV64I"
     suffix = if csr env then "_Zicsr" else ""
     ps = plans env
     header = case view of

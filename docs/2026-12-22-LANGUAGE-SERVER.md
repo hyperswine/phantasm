@@ -38,8 +38,8 @@ in their own equation. Completion filters mnemonics by operand kind and
 the selected ABI. A template error reached during expansion is marked
 at the outer invocation, intervening calls and offending template line.
 
-The default ABI is `lp64`. Select `ilp32` for [hello32](../examples/hello32.ph)
-or `fpr-raw-321` for the [raw bridge](../test/interop/bridge.ph). Set
+The default ABI is `lp64`. Select `ilp32` for [hello32](../examples/hello32.ph), `fpr-raw-rv32-v1` or `fpr-raw-rv64-v1` for the integer profiles,
+or `fpr-raw-321` for the [legacy raw bridge](../test/interop/bridge.ph). Set
 `phantasm.abi` and reload the window after changing either setting. Each
 server process uses one ABI.
 

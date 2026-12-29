@@ -20,7 +20,7 @@ instance Show Line where
 
 anchorId :: Line -> String
 anchorId (Source n fs) = show n ++ concat ["_" ++ show i | Frame _ _ i _ <- fs]
-data ABI = LP64 | ILP32 | FprRaw321 deriving (Eq, Show)
+data ABI = LP64 | ILP32 | FprRaw321 | FprRaw32V1 | FprRaw64V1 deriving (Eq, Show)
 data Width = U8 | U16 | U32 | U64 deriving (Eq, Ord, Show)
 data Shape = Cell Width | Record Name deriving (Eq, Show)
 data Region = ReadOnly | Mutable | IORegion deriving (Eq, Show)
@@ -57,6 +57,7 @@ data Op = Label Name | Immediate ImmOp Reg Reg Int | Binary BinOp Reg Reg Reg
 
 native :: ABI -> Width
 native ILP32 = U32
+native FprRaw32V1 = U32
 native _ = U64
 
 width :: Width -> Int

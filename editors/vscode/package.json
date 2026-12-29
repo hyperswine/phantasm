@@ -35,7 +35,9 @@
           "enum": [
             "lp64",
             "ilp32",
-            "fpr-raw-321"
+            "fpr-raw-321",
+            "fpr-raw-rv32-v1",
+            "fpr-raw-rv64-v1"
           ],
           "default": "lp64",
           "description": "ABI for all open Phantasm files. Reload after changing."

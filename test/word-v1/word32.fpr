@@ -1,0 +1,7 @@
+profile builtin.
+triple : I32 -> I32 .
+triple x = x + x + x.
+combine : I32 -> I32 -> I32 .
+combine x y = peer x y + x.
+edge : I32 -> I32 -> I32 -> I32 -> I32 -> I32 -> I32 -> I32 -> I32 .
+edge a b c d e f g h = a - h.

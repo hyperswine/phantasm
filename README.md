@@ -28,7 +28,7 @@ riscv64-unknown-elf-objdump -dr -M no-aliases hello.o
 ```
 
 The CLI requires an explicit ABI. Use `ilp32` for RV32 and `lp64` for RV64.
-The narrower FP-RISC fixture has its own `fpr-raw-321` ABI. A successful `emit` writes assembly to
+FP-RISC word libraries use `fpr-raw-rv32-v1` or `fpr-raw-rv64-v1`. A successful `emit` writes assembly to
 stdout. Pass `-` as the filename to read standard input. All three commands check the whole file first and fail with a
 nonzero status on invalid input. The example declares an external print
 routine and has no startup code. The execution test below supplies both.
@@ -249,7 +249,33 @@ exit. Inspect `build/qos-virt/checked.lst`, `linked.txt` and `virt.elf`.
 This exercises the native console boundary under QEMU. The full OS, SDK
 and physical boards are outside this test.
 
-### Optional FP-RISC fixture
+### RV32 and RV64 integer interoperability
+
+Use a sibling FP-RISC checkout supporting `--raw-word-v1`. Build both
+tools and run the two-direction [Sol fixture](test/word_abi.sol).
+
+```sh
+make -C ../fprisc fpr
+cabal build exe:phantasm
+ph="$(cabal list-bin exe:phantasm)"
+sol test/word_abi.sol "$ph" ../fprisc
+```
+
+The fixture uses GNU RISC-V binutils 2.43.1 and QEMU 11.2.0. It builds
+both machine images from current source. Inspect the assembly, contracts
+and linked disassembly in `build/word-v1/rv32` and `build/word-v1/rv64`.
+For example, to check the RV32 side again after the test, run
+
+```sh
+"$ph" check --abi fpr-raw-rv32-v1 --contract build/word-v1/rv32/word.s.wordabi test/word-v1/bridge32.ph
+```
+
+The [M6 intent](docs/2026-12-28-PHANTASM-MACROS-INTENT.md#m6-builtin-abi)
+describes the integer subset and remaining runtime work. The optional
+`--contract` argument works with check, listing and emit. Without it only
+the Phantasm side is checked. Keep using ilp32 or lp64 for ordinary firmware.
+
+### Legacy pinned FP-RISC fixture
 
 The experimental `fpr-raw-321` profile covers only unboxed 64-bit word
 arguments and results. Build `fpr` in a checkout at

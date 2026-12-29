@@ -134,3 +134,11 @@ test('layout members and incomplete macro signatures remain editable', () => {
   assert.deepEqual(doc.complete({line: 4, character: 16}).map(e => e.label), ['first','second']);
   assert.deepEqual(doc.complete({line: 6, character: 7}), []);
 });
+
+test('word ABI completion follows XLEN', () => {
+  const names = abi => analyze('', abi).complete({ line: 0, character: 0 }).map(x => x.label);
+  assert.deepEqual(names('fpr-raw-rv32-v1'), names('ilp32'));
+  assert.deepEqual(names('fpr-raw-rv64-v1'), names('lp64'));
+  assert(!names('fpr-raw-rv32-v1').includes('ld'));
+  assert(names('fpr-raw-rv64-v1').includes('ld'));
+});

@@ -2,6 +2,8 @@
 
 Kind: intent. This records a design direction, not a language specification or an implementation. The spellings below are sketches. This change adds documentation only.
 
+For the current implementation and roadmap, see the [macro and ABI intent](2026-12-28-PHANTASM-MACROS-INTENT.md), including the versioned RV64 and RV32 word contracts.
+
 ## Goal
 
 Build Phantasm as a small, standalone Haskell tool for writing assembly with explicit types, memory accesses and calling conventions. It should work with no FP-RISC compiler, runtime or QOS checkout. A selected ABI profile can make it interoperate with FP-RISC; it must not guess that ABI just because the source sits in this repository.

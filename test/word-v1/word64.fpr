@@ -1,0 +1,7 @@
+profile builtin.
+triple : I64 -> I64 .
+triple x = x + x + x.
+combine : I64 -> I64 -> I64 .
+combine x y = peer x y + x.
+edge : I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 -> I64 .
+edge a b c d e f g h = a - h.

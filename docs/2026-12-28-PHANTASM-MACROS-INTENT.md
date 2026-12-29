@@ -1,6 +1,6 @@
 # Phantasm intent: direct-mapped macros, explicit layouts and register contracts (28 December 2026)
 
-Updated 29 December 2026. This intent records the direction discussed on 27–28 December. M1–M5 describe the implemented prototype. M6 is a roadmap only. Existing routine, extern, struct and registers declarations remain supported.
+Updated 30 December 2026. This intent records the direction discussed on 27–28 December. M1–M5 and the M6a/M6b integer profiles are implemented. M6c, M6d and M7 remain proposed. Existing routine, extern, struct and registers declarations remain supported.
 
 This continues [the original Phantasm intent](2026-12-22-PHANTASM-INTENT.md), which left macros out of the first prototype.
 
@@ -171,30 +171,101 @@ The editor index supports macro signatures, kind-aware completion, navigation, p
 
 Use the compiler listing for hover previews and register, stack and memory effects. Count each emitted instruction against every enclosing expansion inclusively and against its innermost expansion exclusively. Report totals per macro. Keep size budgets and write restrictions advisory until driver measurements justify enforcement.
 
-## M6. Builtin ABI (future work)
+## M6. Builtin ABI
 
-1. M6a establishes a versioned RV64 integer profile with bidirectional tests against current FP-RISC.
-2. M6b coordinates RV32 raw imports, exports and register conventions with the compiler and adds matching tests.
-3. M6c specifies tagged values, records, runtime context and reserved registers.
-4. M6d replaces QOS Native HAL components incrementally in QEMU, starting with UART, PLIC and virtio.
+### M6a and M6b. Versioned RV64 and RV32 integer calls
 
-None of these steps is required for M4 or M5.
+Implemented as an opt-in first-order library profile in both compilers.
+The earlier `fpr-raw-321` experiment remains available with its pinned
+fixture. The current FP-RISC compiler writes its code generator revision
+to `.abirev`. This revision also keys generated code caches and can
+change without a calling convention change. The tested compiler wrote
+325. Use a separate `.wordabi` file for the word contract.
 
-Supporting the FP-RISC Builtin ABI, including on RV32, is part of the eventual rewrite and is not solved by macros alone.
+| Phantasm profile | FP-RISC source | Phantasm register | Return-address save and restore |
+| --- | --- | --- | --- |
+| `fpr-raw-rv64-v1` | `I64` | `u64` | `sd`, `ld` |
+| `fpr-raw-rv32-v1` | `I32` | `u32` | `sw`, `lw` |
 
-Phantasm's only FP-RISC profile today is the experimental `fpr-raw-321`, for unboxed 64-bit integer signatures on RV64. There is no RV32 form of that profile. The FP-RISC compiler currently refuses `--raw`, `--lib`, and `--export` on RV32, which is why RV32 still uses C stand-ins such as `plic.c` and `virtio32.c`.
+The contract passes one to eight full-width bit patterns in consecutive
+a0 through a7, with one result in a0. Use a 16-byte aligned stack,
+preserve sp and s0 through s11 and leave gp and tp alone. Restore the
+return address after nested calls. No hart argument cells, tagged
+integers, implicit widening, stack arguments, floats, ownership transfer
+or trap entry are admitted. In particular the top bit belongs to the
+caller. The private FP-RISC representation of I32 elsewhere is unchanged.
 
-An enhanced Phantasm that replaces those pieces would still need a versioned raw profile per architecture, the calling convention and cell layout, the reserved registers (`tp` for Builtin context, and `s11` for fuel on hosted RISC-V), the runtime symbols, and the `.abirev` check.
+FP-RISC selects this path with `--raw-word-v1 --lib` and explicit
+`--export` names in Builtin bare-metal mode. Plain `--raw` retains its
+previous restrictions. The word pass checks reachable signatures and
+admits parameter references, local bindings, direct saturated calls,
+addition, subtraction and bitwise AND, OR and XOR. Arithmetic wraps at
+XLEN. Unsupported expressions and missing imports are errors. Keep the
+first profile narrow until more operations have execution evidence.
 
-Phantasm is RISC-V only. The Portable host on AArch64 and x86-64 is outside this draft.
+Supply peer signatures through `--foreign`. The contract lists the profile
+and one direction, linker name and arity per symbol. A compiler export
+corresponds to a Phantasm extern. A compiler import requires a Phantasm
+export using the exact emitted name. Extra Phantasm entry points may
+serve other clients. Pair the files using `--contract` in the bridge build.
+Standalone checking without the file validates only the local profile.
+The manifest describes shape, not provenance. Keep it with the assembly
+from the same build.
 
-Start with raw integer calls, then tagged values, record fields, UART, PLIC, virtio and context switches. Check both directions against the same ABI revision before porting the QOS Native HAL. Removing the RV32 compiler guard alone would provide no interoperability guarantee.
+Run [the bidirectional test](../test/word_abi.sol) against a sibling
+FP-RISC checkout built with this feature. Both QEMU virt images require a
+success byte and a clean exit. Phantasm calls triple, FP-RISC calls peer,
+and the boot code exercises the eighth argument. The fixtures cover
+wraparound, the high bit, saved registers, the stack pointer, mismatched
+contracts, managed integers and mixed widths. Both targets passed using
+binutils 2.43.1 and QEMU 11.2.0. This is an integer library test. QOS
+boot, hardware execution and the managed ABI remain separate gates.
+
+### M6c. Runtime values and context (proposed)
+
+Specify tagged values, cell and record layout, ownership, runtime entry
+points, tp context and any hosted s11 fuel convention. Version these
+separately. Test record fields, lifetimes and transitions into and out
+of the runtime before allowing a raw function to cross that boundary.
+
+### M6d. HAL migration (proposed)
+
+After M7's basic register and stack checks, replace one QOS Native driver
+at a time. Start with UART, then PLIC and timer handling, followed by
+virtio. Keep a reference implementation and compare output, interrupt
+acknowledgement and register restoration in QEMU. Require a repeatable
+QOS boot and desktop workload before testing Spectre MPU on the Tang
+Nano. Context switching needs separate trap and runtime evidence.
+
+## M7. Stronger verification (proposed)
+
+- Start with declared clobbers and callee preservation across nested
+  macros and calls. Use the existing effects listing to evaluate contracts.
+- Derive worst stack depth over known call paths. Mark unknown imports
+  and unbounded recursion explicitly. Track pointer extents for buffers.
+- Add peripheral access sequences and interrupt restoration rules. Extend
+  the Sol models and compare their verdicts against generated CLI cases.
+
+## Later integration and timing work (proposed)
+
+A shared peripheral description could feed HDL address decoding,
+Phantasm register layouts, FP-RISC bindings, documentation and simulator
+fixtures. Start with UART and check widths, offsets, permissions and
+reset values against the existing designs. Decide which repository owns
+the description before adopting a generator.
+
+Build target-specific cost reports from expanded instructions and linked
+addresses. Keep size, static instruction count and worst-case cycle bounds
+separate. Include pipeline hazards, branches, cache and memory latency,
+plus explicit loop bounds. A peripheral polling loop without a response
+bound has no finite WCET. Validate predictions with Spectre MPU counters
+and matched software before using estimates as budgets.
 
 ## Acceptance and remaining decisions
 
 - Preserve existing checks. Exercise nested macros, repeated labels, aliasing, typed operands, layout gaps, branch distance after expansion, stack balance and invalid MMIO access.
 - Keep [the handwritten UART fixture](../test/firmware/qos-virt-original.ph) independent of [the macro version](../examples/qos-virt.ph). Compare object and linked text and read-only data with compression and relaxation disabled. Run the linked firmware against the pinned QOS driver in QEMU. The expected serial output is exactly `Phantasm -> QOS` followed by a newline.
-- The prototype keeps caller-supplied temporaries. Automatic scratch allocation would require a separate liveness design. The acceptable duplication budget and RV32 ABI details remain open.
+- The prototype keeps caller-supplied temporaries. Automatic scratch allocation would require a separate liveness design. The acceptable duplication budget and managed ABI details remain open.
 - Retain 194 compiler checks, 11 Sol properties and the 880 memory comparisons, plus every ordered pair of the 13-fact join model. Add entry and call preservation checks in Sol, compare entry and routine machine code and test the editor over LSP.
 
 ### Verification on 29 December 2026

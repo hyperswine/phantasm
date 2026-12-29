@@ -75,6 +75,9 @@ environment abi ds = do
       let types = args ++ maybe [] (:[]) out
       when (abi == FprRaw321 && any (/= UInt U64) types)
         (bad l "fpr-raw-321 only supports unboxed 64-bit integer signatures")
+      when (abi `elem` [FprRaw32V1,FprRaw64V1] &&
+            (null args || out == Nothing || length args > 8 || any (/= UInt (native abi)) types))
+        (bad l "raw word v1 requires one to eight XLEN arguments and one XLEN result")
       forM_ types $ \ty -> case ty of
         UInt w -> checkWidth abi l w
         Ptr _ t -> validate ps l t
@@ -96,7 +99,7 @@ environment abi ds = do
             (bad l "overlapping device ranges")
         insert l n (PeripheralBase typ addr) m
       Routine l Trap n sig _ -> do
-        unless (sig == Sig [] Nothing && abi /= FprRaw321) (bad l "trap needs none -> none and a standard ABI")
+        unless (sig == Sig [] Nothing && abi `elem` [LP64,ILP32]) (bad l "trap needs none -> none and a standard ABI")
         unless (any isCSR ds) (bad l "trap requires extension zicsr")
         insert l n Handler m
       Routine l _ n sig _ -> signatureOK ps l sig >> insert l n (Procedure sig) m

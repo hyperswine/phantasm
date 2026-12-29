@@ -101,6 +101,19 @@ main = do
         , ("expected",plain ["jal zero, . done",".done:",ret]) ]
   forM_ good (uncurry (expect True))
   forM_ bad (uncurry (expect False))
+  -- A foreign declaration is a call in the other direction. Reject a
+  -- stale manifest even when the same register names work at both widths.
+  forM_ [(FprRaw32V1,"u32","fpr-raw-rv32-v1"),(FprRaw64V1,"u64","fpr-raw-rv64-v1")] $ \(abi,word,profile) -> do
+    let source = unlines ["section text","extern fp : " ++ word ++ "@a0 -> " ++ word ++ "@a0",
+                          "export peer : " ++ word ++ "@a0 -> " ++ word ++ "@a0","peer =",ret]
+        valid = unlines [profile,"export fp 1","import peer 1"]
+        run text = compileWithContract abi (Just text) Assembly "word.ph" source
+    either die (const (pure ())) (run valid)
+    forM_ [valid ++ "import peer 1",profile ++ "\nexport fp 2","bad\nexport fp 1",
+           profile ++ "\nimport fp 1", profile ++ "\nexport fp 1\nimport missing 1"] $ \badManifest ->
+      either (const (pure ())) (const (die "accepted incompatible word ABI")) (run badManifest)
+    forM_ ["u8@a0 -> u8@a0","none -> none","*u8@a0 -> *u8@a0"] $ \sig ->
+      either (const (pure ())) (const (die "accepted non-word signature")) (compile abi Assembly "word.ph" (routine sig [ret]))
   case compile FprRaw321 Assembly "test.ph" hello of
     Left e | isInfixOf "only supports" e -> pure ()
     _ -> die "raw profile accepted a narrow ABI"
