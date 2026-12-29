@@ -62,10 +62,10 @@ export SRS_SPOT="$PWD/../fprisc/build/srs-spot"
 "$FPR" srs check models/joins.srs
 "$FPR" srs check models/access.srs
 cabal build exe:phantasm
-python3 test/type_models.py "$(cabal list-bin exe:phantasm)"
+sol test/type_models.sol "$(cabal list-bin exe:phantasm)"
 ```
 
-The [test driver](../test/type_models.py) checks property names and graph
+The [test driver](../test/type_models.sol) checks property names and graph
 sizes with the VM and reference engines. It temporarily enables writes
 through read-only pointers and requires a counterexample to
 `permissionsAndSpace`. One witness is an RV32 `sb` through a read-only
