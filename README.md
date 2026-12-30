@@ -299,3 +299,7 @@ The test exercises high bits, wraparound and register preservation. Inspect
 The [Sol models](models/README.md) check control-flow joins and memory
 access rules. The test driver also compares 32 return plans, 880 memory accesses
 and every ordered pair of the 13-fact join model with the Phantasm checker.
+
+## Scripting
+
+Scripts around this project (build, test, release and other tooling) are written in [Sol](https://github.com/hyperswine/fprisc), the scripting language of the FP-RISC toolchain, and run with `sol script.sol`. Write new scripts in Sol only: no new Bash or Python scripts.
