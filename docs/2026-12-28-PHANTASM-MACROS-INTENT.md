@@ -233,6 +233,9 @@ of the runtime before allowing a raw function to cross that boundary.
 
 ### M6d. HAL migration (proposed)
 
+The [C replacement intent](2026-12-30-C-REPLACEMENT-INTENT.md) sizes this
+work across both repositories and orders it.
+
 After M7's basic register and stack checks, replace one QOS Native driver
 at a time. Start with UART, then PLIC and timer handling, followed by
 virtio. Keep a reference implementation and compare output, interrupt
